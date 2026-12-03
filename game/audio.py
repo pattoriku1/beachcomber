@@ -3,6 +3,7 @@
 import io
 import logging
 import math
+import os
 import random
 import struct
 import wave
@@ -13,6 +14,14 @@ import pygame
 
 LOGGER = logging.getLogger(__name__)
 SAMPLE_RATE = 22050
+
+
+_MIXER_ARGUMENTS = {
+    "frequency": SAMPLE_RATE,
+    "size": -16,
+    "channels": 2,
+    "buffer": 512,
+}
 
 
 class AudioManager:
@@ -67,12 +76,12 @@ class AudioManager:
 
         try:
             if pygame.mixer.get_init() is None:
-                pygame.mixer.init(
-                    frequency=SAMPLE_RATE,
-                    size=-16,
-                    channels=2,
-                    buffer=512,
-                )
+                try:
+                    pygame.mixer.init(**_MIXER_ARGUMENTS)
+                except pygame.error:
+                    pygame.mixer.quit()
+                    os.environ["SDL_AUDIODRIVER"] = "dummy"
+                    pygame.mixer.init(**_MIXER_ARGUMENTS)
             pygame.mixer.set_num_channels(
                 max(7, pygame.mixer.get_num_channels())
             )
