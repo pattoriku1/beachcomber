@@ -1,0 +1,1603 @@
+"""On-screen detector and digging feedback."""
+
+import math
+
+import pygame
+
+from game import settings
+from game.character_art import draw_character
+from game.customization import (
+    COSMETIC_CATEGORIES,
+    COSMETICS_BY_CATEGORY,
+)
+from game.item_art import draw_item_icon
+from game.treasure import (
+    SPECIAL_ARTIFACTS,
+    TREASURE_CATALOG,
+    TREASURE_CONDITIONS,
+)
+from game.treasure_art import draw_treasure_icon
+from game.locations import HIDDEN_LOCATIONS
+from game.narrative import HISTORICAL_RECORDS, MONSTER_LORE_ENTRIES
+from game.story import STORY_MILESTONES, STORY_TITLE
+from game.ui import draw_button
+from game.upgrades import UPGRADE_CATALOG
+
+
+def draw_watch_icon(screen, center, scale=1):
+    """Draw a small pixel-art pocket watch using crisp rectangles."""
+    pixel = max(1, int(scale))
+    x = center[0] - 10 * pixel
+    y = center[1] - 16 * pixel
+    pygame.draw.rect(
+        screen,
+        (129, 83, 39),
+        (x + 8 * pixel, y, 4 * pixel, 5 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (192, 139, 57),
+        (x + 6 * pixel, y + 4 * pixel, 8 * pixel, 5 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (105, 68, 34),
+        (x + 2 * pixel, y + 8 * pixel, 16 * pixel, 19 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (224, 177, 82),
+        (x + 3 * pixel, y + 9 * pixel, 14 * pixel, 17 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (255, 239, 190),
+        (x + 5 * pixel, y + 11 * pixel, 10 * pixel, 13 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (64, 69, 58),
+        (x + 9 * pixel, y + 13 * pixel, 2 * pixel, 6 * pixel),
+    )
+    pygame.draw.rect(
+        screen,
+        (64, 69, 58),
+        (x + 10 * pixel, y + 17 * pixel, 4 * pixel, 2 * pixel),
+    )
+
+
+def collection_entry_rects():
+    """Return selectable rectangles for the two-column collection list."""
+    panel_x = 50
+    panel_y = 36
+    list_x = panel_x + 28
+    list_y = panel_y + 90
+    item_width = 246
+    item_height = 32
+    gap = 10
+    row_count = 12
+    return tuple(
+        pygame.Rect(
+            list_x + (index // row_count) * (item_width + gap),
+            list_y + (index % row_count) * 36,
+            item_width,
+            item_height,
+        )
+        for index in range(len(TREASURE_CATALOG))
+    )
+
+
+def collection_close_button_rect():
+    return pygame.Rect(50 + 1180 - 56, 48, 36, 36)
+
+
+def story_journal_close_button_rect():
+    return pygame.Rect(50 + 1180 - 56, 48, 36, 36)
+
+
+STORY_JOURNAL_TABS = ("STORY", "SITES", "RECORDS", "CREATURES", "ARTIFACTS")
+
+
+def story_journal_tab_rects():
+    panel = pygame.Rect(50, 36, 1180, 648)
+    tab_width = 216
+    gap = 8
+    return tuple(
+        pygame.Rect(
+            panel.x + 28 + index * (tab_width + gap),
+            panel.y + 92,
+            tab_width,
+            42,
+        )
+        for index in range(len(STORY_JOURNAL_TABS))
+    )
+
+
+def shop_upgrade_rects():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return tuple(
+        pygame.Rect(
+            panel.x + 28,
+            panel.y + 138 + index * 116,
+            panel.width - 56,
+            106,
+        )
+        for index, _ in enumerate(UPGRADE_CATALOG)
+    )
+
+
+def shop_buy_button_rect():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return pygame.Rect(panel.right - 220, panel.y + 58, 190, 48)
+
+
+def exchange_item_rects(stack_count):
+    panel = pygame.Rect(64, 32, settings.WINDOW_WIDTH - 128, 656)
+    column_width = (panel.width - 72) // 2
+    return tuple(
+        pygame.Rect(
+            panel.x + 24 + (index % 2) * (column_width + 16),
+            panel.y + 112 + (index // 2) * 70,
+            column_width,
+            60,
+        )
+        for index in range(stack_count)
+    )
+
+
+def exchange_sell_button_rects(stack_count):
+    return tuple(
+        pygame.Rect(rect.right - 132, rect.y + 9, 120, 42)
+        for rect in exchange_item_rects(stack_count)
+    )
+
+
+def exchange_sell_all_button_rect():
+    panel = pygame.Rect(64, 32, settings.WINDOW_WIDTH - 128, 656)
+    return pygame.Rect(panel.right - 252, panel.bottom - 84, 224, 48)
+
+
+def exchange_close_button_rect():
+    panel = pygame.Rect(64, 32, settings.WINDOW_WIDTH - 128, 656)
+    return pygame.Rect(panel.right - 52, panel.y + 12, 36, 36)
+
+
+def shop_close_button_rect():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return pygame.Rect(panel.right - 56, panel.y + 10, 36, 36)
+
+
+def wardrobe_category_rects():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    category_x = panel.x + 28
+    return tuple(
+        pygame.Rect(category_x, panel.y + 82 + index * 94, 190, 78)
+        for index, _ in enumerate(COSMETIC_CATEGORIES)
+    )
+
+
+def wardrobe_item_rects(category_index):
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    item_x = panel.x + 28 + 190 + 20
+    category = COSMETIC_CATEGORIES[category_index][0]
+    return tuple(
+        pygame.Rect(item_x, panel.y + 82 + index * 72, 344, 62)
+        for index, _ in enumerate(COSMETICS_BY_CATEGORY[category])
+    )
+
+
+def wardrobe_action_button_rects():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    status_y = panel.y + 454
+    right = panel.right - 28
+    return (
+        pygame.Rect(right - 290, status_y + 16, 150, 48),
+        pygame.Rect(right - 128, status_y + 16, 112, 48),
+    )
+
+
+def wardrobe_close_button_rect():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return pygame.Rect(panel.right - 56, panel.y + 10, 36, 36)
+
+
+def _draw_panel(screen, rect):
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_SHADOW_COLOR,
+        rect.move(4, 4),
+    )
+    pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, rect)
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_COLOR,
+        rect.inflate(-6, -6),
+    )
+
+
+def _draw_compass_indicator(screen, small_font, bearing):
+    """Draw a small compass that points only at an undiscovered site clue."""
+    panel = pygame.Rect(18, 74, 58, 58)
+    _draw_panel(screen, panel)
+    center = pygame.Vector2(panel.centerx, panel.centery - 2)
+    pygame.draw.circle(screen, (218, 210, 178), center, 17, 1)
+    pygame.draw.line(
+        screen,
+        (138, 150, 131),
+        (center.x - 12, center.y),
+        (center.x + 12, center.y),
+        1,
+    )
+    pygame.draw.line(
+        screen,
+        (138, 150, 131),
+        (center.x, center.y - 12),
+        (center.x, center.y + 12),
+        1,
+    )
+    direction = pygame.Vector2(bearing)
+    if direction.length_squared() > 0:
+        direction.scale_to_length(14)
+        perpendicular = pygame.Vector2(-direction.y, direction.x) * 0.28
+        tip = center + direction
+        base = center - direction * 0.45
+        pygame.draw.polygon(
+            screen,
+            settings.RARITY_COLORS["Epic"],
+            (tip, base + perpendicular, base - perpendicular),
+        )
+    label = small_font.render("POI", True, settings.HUD_TEXT_COLOR)
+    screen.blit(label, label.get_rect(midbottom=(panel.centerx, panel.bottom - 3)))
+
+
+def draw_game_hud(
+    screen,
+    font,
+    message,
+    coins,
+    total_collected,
+    unique_discovered,
+    total_items,
+    carried_count,
+    carry_capacity,
+    dig_progress,
+    message_color=None,
+    nearby_shop=None,
+    nearby_shopkeeper=None,
+    days_survived=0,
+    driftwood=0,
+    nearby_bonfire=None,
+    marketplace_phase="day",
+    marketplace_dialogue="",
+    time_label=None,
+    story_notification=None,
+    nearby_location_clue=None,
+    nearby_historical_record=None,
+    nearby_story_npc=None,
+    compass_bearing=None,
+    nearby_house=False,
+):
+    """Draw survival progress, score, and nearby interaction feedback."""
+
+    if time_label is not None:
+        time_panel = pygame.Rect(18, 16, 224, 48)
+        _draw_panel(screen, time_panel)
+        draw_watch_icon(screen, (time_panel.x + 30, time_panel.centery))
+        time_text = font.render(
+            f"Time: {time_label}",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(time_text, (time_panel.x + 54, time_panel.y + 11))
+
+    if compass_bearing is not None:
+        _draw_compass_indicator(screen, font, compass_bearing)
+
+    stats_height = 234 if nearby_bonfire is not None else 204
+    stats_panel = pygame.Rect(settings.WINDOW_WIDTH - 286, 16, 270, stats_height)
+    _draw_panel(screen, stats_panel)
+
+    coin_x = stats_panel.x + 16
+    pygame.draw.rect(screen, (185, 122, 34), (coin_x, 32, 18, 18))
+    pygame.draw.rect(screen, (244, 194, 80), (coin_x + 3, 35, 12, 12))
+    pygame.draw.rect(screen, (255, 232, 153), (coin_x + 5, 37, 4, 4))
+
+    coin_text = font.render(f"Coins: {coins}", True, settings.HUD_TEXT_COLOR)
+    screen.blit(coin_text, (coin_x + 28, 28))
+
+    found_text = font.render(
+        f"Found: {total_collected}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(found_text, (stats_panel.x + 16, 58))
+
+    index_text = font.render(
+        f"Index: {unique_discovered}/{total_items}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(index_text, (stats_panel.x + 16, 88))
+
+    backpack_text = font.render(
+        f"Bag: {carried_count}/{carry_capacity}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    draw_item_icon(
+        screen,
+        "backpack",
+        (stats_panel.x + 27, 128),
+        size=22,
+    )
+    screen.blit(backpack_text, (stats_panel.x + 44, 118))
+
+    days_text = font.render(
+        f"Days Survived: {days_survived}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(days_text, (stats_panel.x + 16, 148))
+    wood_text = font.render(
+        f"Driftwood: {driftwood}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    draw_item_icon(
+        screen,
+        "bonfire",
+        (stats_panel.x + 27, 188),
+        size=22,
+    )
+    screen.blit(wood_text, (stats_panel.x + 44, 178))
+
+    if nearby_bonfire is not None:
+        fire_label = (
+            "Bonfire: LOW"
+            if nearby_bonfire.fuel_low
+            else "Bonfire: OUT"
+            if not nearby_bonfire.burning
+            else f"Bonfire: {math.ceil(nearby_bonfire.fuel_seconds)}s"
+        )
+        fire_color = (
+            settings.CONDITION_COLORS["Unusable"]
+            if nearby_bonfire.fuel_low or not nearby_bonfire.burning
+            else settings.HUD_TEXT_COLOR
+        )
+        fire_text = font.render(fire_label, True, fire_color)
+        screen.blit(fire_text, (stats_panel.x + 16, 208))
+
+    hint = font.render(
+        "ESC: Pause  |  I: Index  |  J: Journal  |  E: Gather / Interact  |  B: Bonfire  |  SPACE: Dig",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    hint_rect = hint.get_rect(topleft=(20, settings.WINDOW_HEIGHT - 38))
+    hint_panel = hint_rect.inflate(20, 12)
+    _draw_panel(screen, hint_panel)
+    screen.blit(hint, hint_rect)
+
+    prompt_text = None
+    if nearby_house:
+        prompt_text = "E: Enter your beach cottage"
+    elif nearby_historical_record is not None:
+        prompt_text = f"E: Read {nearby_historical_record.title}"
+    elif nearby_story_npc is not None:
+        prompt_text = (
+            f"E: Talk to {nearby_story_npc.name}, "
+            f"{nearby_story_npc.role}"
+        )
+    elif nearby_location_clue is not None:
+        prompt_text = f"E: Read the {nearby_location_clue.name} clue"
+    elif nearby_shop is not None:
+        if marketplace_phase == "night":
+            prompt_text = "Marketplace closed until sunrise."
+        elif marketplace_phase == "evening" and nearby_shopkeeper is not None:
+            dialogue = (
+                marketplace_dialogue
+                or "We're closing soon. See you at sunrise!"
+            )
+            prompt_text = (
+                f"{nearby_shopkeeper.name}: {dialogue}  |  E / Click"
+            )
+        elif marketplace_dialogue and nearby_shopkeeper is not None:
+            prompt_text = (
+                f"{nearby_shopkeeper.name}: {marketplace_dialogue}"
+            )
+        elif nearby_shopkeeper is not None:
+            prompt_text = (
+                f"{nearby_shopkeeper.name}: "
+                f"{nearby_shopkeeper.greeting}  |  E / Click"
+            )
+        else:
+            prompt_text = (
+                f"E: {nearby_shop.name}  |  Click the counter"
+            )
+    if prompt_text is not None:
+        prompt = font.render(
+            prompt_text,
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        prompt_rect = prompt.get_rect(
+            midbottom=(settings.WINDOW_WIDTH // 2, settings.WINDOW_HEIGHT - 54)
+        )
+        _draw_panel(screen, prompt_rect.inflate(24, 12))
+        screen.blit(prompt, prompt_rect)
+
+    if message:
+        text_color = message_color or settings.HUD_TEXT_COLOR
+        feedback = font.render(message, True, text_color)
+        feedback_rect = feedback.get_rect(
+            midtop=(settings.WINDOW_WIDTH // 2, 176)
+        )
+        background_rect = feedback_rect.inflate(24, 12)
+        _draw_panel(screen, background_rect)
+        screen.blit(feedback, feedback_rect)
+
+    if story_notification:
+        notification = font.render(
+            story_notification,
+            True,
+            settings.RARITY_COLORS["Legendary"],
+        )
+        notification_rect = notification.get_rect(
+            midtop=(settings.WINDOW_WIDTH // 2, 92)
+        )
+        _draw_panel(screen, notification_rect.inflate(24, 12))
+        screen.blit(notification, notification_rect)
+
+    if dig_progress > 0:
+        progress_label = font.render(
+            "DIGGING",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        progress_rect = progress_label.get_rect(
+            midbottom=(settings.WINDOW_WIDTH // 2, settings.WINDOW_HEIGHT - 30)
+        )
+        screen.blit(progress_label, progress_rect)
+
+        progress_bar = pygame.Rect(
+            settings.WINDOW_WIDTH // 2 - 120,
+            settings.WINDOW_HEIGHT - 24,
+            240,
+            14,
+        )
+        draw_item_icon(
+            screen,
+            "shovel",
+            (progress_bar.left - 20, progress_rect.centery),
+            size=24,
+        )
+        pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, progress_bar)
+        fill_width = round((progress_bar.width - 4) * max(0, min(1, dig_progress)))
+        if fill_width > 0:
+            pygame.draw.rect(
+                screen,
+                (231, 137, 66),
+                (progress_bar.x + 2, progress_bar.y + 2, fill_width, 10),
+            )
+
+
+def _draw_wrapped_text(screen, font, text, color, x, y, max_width):
+    words = text.split()
+    line = ""
+    line_height = font.get_linesize()
+
+    for word in words:
+        candidate = f"{line} {word}".strip()
+        if line and font.size(candidate)[0] > max_width:
+            screen.blit(font.render(line, True, color), (x, y))
+            y += line_height
+            line = word
+        else:
+            line = candidate
+
+    if line:
+        screen.blit(font.render(line, True, color), (x, y))
+
+
+def draw_dialogue_box(screen, font, small_font, dialogue):
+    """Draw one active conversation page over the lower gameplay area."""
+    panel = pygame.Rect(64, 472, settings.WINDOW_WIDTH - 128, 188)
+    _draw_panel(screen, panel)
+    speaker = font.render(dialogue.speaker, True, settings.HUD_TEXT_COLOR)
+    screen.blit(speaker, (panel.x + 24, panel.y + 16))
+
+    page_label = small_font.render(
+        f"{dialogue.page_number}/{len(dialogue.pages)}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        page_label,
+        page_label.get_rect(topright=(panel.right - 24, panel.y + 20)),
+    )
+
+    _draw_wrapped_text(
+        screen,
+        small_font,
+        dialogue.text,
+        settings.HUD_TEXT_COLOR,
+        panel.x + 24,
+        panel.y + 56,
+        panel.width - 48,
+    )
+    controls = (
+        "E / SPACE / Click: Continue"
+        if dialogue.page_number < len(dialogue.pages)
+        else "E / SPACE / Click / ESC: Close"
+    )
+    controls_label = small_font.render(
+        controls,
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls_label,
+        controls_label.get_rect(bottomright=(panel.right - 24, panel.bottom - 12)),
+    )
+
+
+def draw_collection_index(
+    screen,
+    font,
+    small_font,
+    title_font,
+    collection,
+    selected_index,
+    mouse_position=None,
+    pressed_position=None,
+):
+    """Draw a mouse- and keyboard-browseable collection book."""
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(50, 36, 1180, 648)
+    _draw_panel(screen, panel)
+
+    title = title_font.render("SHELL COLLECTION", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, (panel.x + 28, panel.y + 14))
+
+    progress = small_font.render(
+        f"{collection.discovered_count}/{len(TREASURE_CATALOG)} discovered"
+        f"  |  {collection.total_collected} total finds",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(progress, progress.get_rect(topright=(panel.right - 72, panel.y + 31)))
+    draw_button(
+        screen,
+        small_font,
+        collection_close_button_rect(),
+        "X",
+        mouse_position,
+        pressed_position,
+    )
+
+    entry_panel = pygame.Rect(panel.x + 28, panel.y + 90, 512, 470)
+    detail_panel = pygame.Rect(panel.x + 558, panel.y + 90, 566, 470)
+    _draw_panel(screen, entry_panel)
+    _draw_panel(screen, detail_panel)
+
+    for index, (definition, rect) in enumerate(
+        zip(TREASURE_CATALOG, collection_entry_rects())
+    ):
+        quantity = collection.quantity(definition.index)
+        label = f"{definition.index:02d}. {definition.name if quantity else '???'}"
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            None,
+            mouse_position,
+            pressed_position,
+            index + 1 == selected_index,
+        )
+        draw_treasure_icon(
+            screen,
+            definition.index,
+            (rect.x + 19, rect.centery),
+            size=26,
+            discovered=quantity > 0,
+        )
+        label_surface = small_font.render(
+            label,
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(
+            label_surface,
+            label_surface.get_rect(
+                midleft=(rect.x + 36, rect.centery)
+            ),
+        )
+
+    definition = TREASURE_CATALOG[selected_index - 1]
+    quantity = collection.quantity(definition.index)
+    discovered = quantity > 0
+
+    number_text = small_font.render(
+        f"INDEX {definition.index:02d} / {len(TREASURE_CATALOG):02d}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(number_text, (detail_panel.x + 24, detail_panel.y + 20))
+
+    content_x = detail_panel.x + 24
+    icon_center = (detail_panel.x + 86, detail_panel.y + 122)
+    draw_treasure_icon(
+        screen,
+        definition.index,
+        icon_center,
+        size=104,
+        discovered=discovered,
+    )
+    text_x = content_x + 148
+    if not discovered:
+        name_text = title_font.render("???", True, settings.HUD_TEXT_COLOR)
+        screen.blit(name_text, (text_x, detail_panel.y + 64))
+        locked_text = font.render(
+            "Undiscovered entry - keep exploring to reveal it.",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(locked_text, (text_x, detail_panel.y + 124))
+    else:
+        name_text = title_font.render(
+            definition.name,
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(name_text, (text_x, detail_panel.y + 56))
+
+        rarity_text = font.render(
+            f"Rarity: {definition.rarity}",
+            True,
+            settings.RARITY_COLORS[definition.rarity],
+        )
+        screen.blit(rarity_text, (text_x, detail_panel.y + 104))
+        if definition.story_artifact:
+            artifact_text = small_font.render(
+                "STORY ARTIFACT",
+                True,
+                (143, 97, 45),
+            )
+            screen.blit(artifact_text, (text_x, detail_panel.y + 143))
+
+        description_y = detail_panel.y + 174
+        _draw_wrapped_text(
+            screen,
+            small_font,
+            definition.description,
+            settings.HUD_TEXT_COLOR,
+            content_x,
+            description_y,
+            detail_panel.width - 48,
+        )
+
+        quantity_text = font.render(
+            f"Quantity collected: {quantity}",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(quantity_text, (content_x, detail_panel.y + 244))
+
+        condition_heading = font.render(
+            "Condition finds:",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(condition_heading, (content_x, detail_panel.y + 286))
+
+        counts = collection.condition_counts(definition.index)
+        for condition_index, condition in enumerate(TREASURE_CONDITIONS):
+            column = condition_index % 2
+            row = condition_index // 2
+            condition_x = content_x + column * 260
+            condition_y = detail_panel.y + 324 + row * 42
+            pygame.draw.rect(
+                screen,
+                settings.CONDITION_COLORS[condition],
+                (condition_x, condition_y + 5, 14, 14),
+            )
+            condition_text = small_font.render(
+                f"{condition}: {counts[condition]}",
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(condition_text, (condition_x + 24, condition_y))
+
+    controls = small_font.render(
+        "Click an entry or use LEFT / RIGHT to browse    I / ESC: Close",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls,
+        controls.get_rect(
+            midbottom=(panel.centerx, panel.bottom - 20)
+        ),
+    )
+
+
+def draw_story_journal(
+    screen,
+    font,
+    small_font,
+    title_font,
+    journal,
+    mouse_position=None,
+    pressed_position=None,
+    selected_tab="STORY",
+):
+    """Draw one focused journal section without revealing locked discoveries."""
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(50, 36, 1180, 648)
+    _draw_panel(screen, panel)
+
+    title = title_font.render("STORY JOURNAL", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, (panel.x + 28, panel.y + 12))
+
+    story_title = small_font.render(
+        STORY_TITLE,
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(story_title, (panel.x + 28, panel.y + 58))
+
+    progress = small_font.render(
+        f"{journal.completed_milestones} / {len(STORY_MILESTONES)} "
+        "chapters complete",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        progress,
+        progress.get_rect(topright=(panel.right - 72, panel.y + 28)),
+    )
+    draw_button(
+        screen,
+        small_font,
+        story_journal_close_button_rect(),
+        "X",
+        mouse_position,
+        pressed_position,
+    )
+
+    for tab, rect in zip(STORY_JOURNAL_TABS, story_journal_tab_rects()):
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            tab.title(),
+            mouse_position,
+            pressed_position,
+            selected=tab == selected_tab,
+        )
+
+    content = pygame.Rect(panel.x + 28, panel.y + 158, panel.width - 56, 450)
+    if selected_tab == "STORY":
+        _draw_story_milestones(screen, font, small_font, content, journal)
+    elif selected_tab == "SITES":
+        _draw_journal_sites(screen, font, small_font, content, journal)
+    elif selected_tab == "RECORDS":
+        _draw_journal_records(screen, small_font, content, journal)
+    elif selected_tab == "CREATURES":
+        _draw_journal_creatures(screen, font, small_font, content, journal)
+    elif selected_tab == "ARTIFACTS":
+        _draw_journal_artifacts(screen, font, small_font, content, journal)
+    else:
+        raise ValueError(f"Unknown story journal tab: {selected_tab!r}")
+
+    controls = small_font.render(
+        "1-5 or LEFT / RIGHT: Browse sections     J / ESC: Close",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls,
+        controls.get_rect(midbottom=(panel.centerx, panel.bottom - 16)),
+    )
+
+
+def _draw_journal_card(screen, rect, status):
+    status_colors = {
+        "complete": settings.RARITY_COLORS["Uncommon"],
+        "in_progress": settings.RARITY_COLORS["Epic"],
+        "locked": settings.CONDITION_COLORS["Unusable"],
+        "discovered": settings.RARITY_COLORS["Uncommon"],
+        "unlocked": settings.RARITY_COLORS["Rare"],
+        "unknown": settings.CONDITION_COLORS["Unusable"],
+    }
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_SHADOW_COLOR,
+        rect.move(3, 3),
+        border_radius=5,
+    )
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_BORDER_COLOR,
+        rect,
+        border_radius=5,
+    )
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_COLOR,
+        rect.inflate(-4, -4),
+        border_radius=4,
+    )
+    pygame.draw.rect(
+        screen,
+        status_colors[status],
+        (rect.x + 2, rect.y + 2, 5, rect.height - 4),
+        border_radius=2,
+    )
+
+
+def _draw_story_milestones(screen, font, small_font, content, journal):
+    objectives = {
+        "arrival": "Search the beach for the captain's stopped watch.",
+        "memories": "Look for the message bottle washed ashore.",
+        "expedition": (
+            "Search near the old settlement for signs of the missing "
+            "expedition."
+        ),
+        "secret": (
+            "Follow the expedition's clues and investigate beyond the "
+            "known coast."
+        ),
+        "truth": (
+            "Piece together the expedition's finds to learn what was erased "
+            "from the island's history."
+        ),
+    }
+    row_height = 78
+    gap = 8
+    for index, milestone in enumerate(STORY_MILESTONES):
+        row = pygame.Rect(
+            content.x,
+            content.y + index * (row_height + gap),
+            content.width,
+            row_height,
+        )
+        status = journal.milestone_status(milestone.id)
+        _draw_journal_card(screen, row, status)
+        title_text = (
+            milestone.title
+            if status != "locked"
+            else f"Chapter {index + 1} - Locked"
+        )
+        title_label = font.render(title_text, True, settings.HUD_TEXT_COLOR)
+        screen.blit(title_label, (row.x + 16, row.y + 6))
+        status_label = {
+            "complete": "COMPLETE",
+            "in_progress": "CURRENT",
+            "locked": "LOCKED",
+        }[status]
+        status_color = (
+            settings.RARITY_COLORS["Uncommon"]
+            if status == "complete"
+            else settings.RARITY_COLORS["Epic"]
+            if status == "in_progress"
+            else settings.CONDITION_COLORS["Unusable"]
+        )
+        status_text = small_font.render(
+            status_label,
+            True,
+            status_color,
+        )
+        screen.blit(
+            status_text,
+            status_text.get_rect(midright=(row.right - 14, row.y + 19)),
+        )
+
+        found_clues = journal.clues_for_milestone(milestone.id)
+        if found_clues:
+            clue, discovery_day = found_clues[0]
+            detail = (
+                f"{clue.title}  |  Found on Day {discovery_day}  |  "
+                f"{clue.description}"
+            )
+        elif status == "in_progress":
+            detail = objectives[milestone.id]
+        else:
+            detail = (
+                "Complete the current chapter to reveal the next part of "
+                "the story."
+            )
+        _draw_wrapped_text(
+            screen,
+            small_font,
+            detail,
+            settings.HUD_TEXT_COLOR,
+            row.x + 16,
+            row.y + 36,
+            row.width - 32,
+        )
+
+
+def _draw_journal_sites(screen, font, small_font, content, journal):
+    row_height = 134
+    gap = 10
+    for index, location in enumerate(HIDDEN_LOCATIONS):
+        card = pygame.Rect(
+            content.x,
+            content.y + index * (row_height + gap),
+            content.width,
+            row_height,
+        )
+        status = journal.location_status(location.id)
+        _draw_journal_card(screen, card, status)
+        title_text = (
+            location.name
+            if status != "locked"
+            else f"Uncharted site {index + 1}"
+        )
+        title_label = font.render(title_text, True, settings.HUD_TEXT_COLOR)
+        screen.blit(title_label, (card.x + 16, card.y + 12))
+        status_label = {
+            "discovered": "RECORDED",
+            "unlocked": "READY TO EXPLORE",
+            "locked": "LOCKED",
+        }[status]
+        status_color = (
+            settings.RARITY_COLORS["Uncommon"]
+            if status == "discovered"
+            else settings.RARITY_COLORS["Rare"]
+            if status == "unlocked"
+            else settings.CONDITION_COLORS["Unusable"]
+        )
+        status_text = small_font.render(
+            status_label,
+            True,
+            status_color,
+        )
+        screen.blit(
+            status_text,
+            status_text.get_rect(midright=(card.right - 14, card.y + 26)),
+        )
+        if status == "discovered":
+            detail = (
+                f"Discovered on Day {journal.discovered_locations[location.id]}. "
+                f"{location.journal_description}"
+            )
+        elif status == "unlocked":
+            detail = (
+                f"{location.journal_description} Explore this area to add "
+                "it to your journal."
+            )
+        else:
+            detail = (
+                "Continue the main story to uncover another place to explore."
+            )
+        _draw_wrapped_text(
+            screen,
+            small_font,
+            detail,
+            settings.HUD_TEXT_COLOR,
+            card.x + 16,
+            card.y + 48,
+            card.width - 32,
+        )
+
+
+def _draw_journal_records(screen, small_font, content, journal):
+    found_count = len(journal.discovered_record_ids)
+    heading = small_font.render(
+        f"{found_count} / {len(HISTORICAL_RECORDS)} records collected",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(heading, (content.x + 4, content.y - 22))
+    record_font = pygame.font.Font(None, 20)
+    row_height = 60
+    gap = 3
+    for index, record in enumerate(HISTORICAL_RECORDS):
+        row = pygame.Rect(
+            content.x,
+            content.y + index * (row_height + gap),
+            content.width,
+            row_height,
+        )
+        discovery_day = journal.discovered_records.get(record.id)
+        _draw_journal_card(
+            screen,
+            row,
+            "discovered" if discovery_day is not None else "unknown",
+        )
+        title_text = (
+            record.title
+            if discovery_day is not None
+            else f"Undiscovered record {index + 1}"
+        )
+        title_label = small_font.render(
+            title_text,
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(title_label, (row.x + 14, row.y + 3))
+        detail = (
+            record.text
+            if discovery_day is not None
+            else "Find and read this document to add it to the journal."
+        )
+        _draw_wrapped_text(
+            screen,
+            record_font,
+            detail,
+            settings.HUD_TEXT_COLOR,
+            row.x + 14,
+            row.y + 24,
+            row.width - 28,
+        )
+        if discovery_day is not None:
+            day_label = small_font.render(
+                f"DAY {discovery_day}",
+                True,
+                settings.RARITY_COLORS["Uncommon"],
+            )
+            screen.blit(
+                day_label,
+                day_label.get_rect(topright=(row.right - 14, row.y + 5)),
+            )
+
+
+def _draw_journal_creatures(screen, font, small_font, content, journal):
+    gap = 12
+    card_width = (content.width - gap) // 2
+    for index, entry in enumerate(MONSTER_LORE_ENTRIES):
+        card = pygame.Rect(
+            content.x + index * (card_width + gap),
+            content.y,
+            card_width,
+            220,
+        )
+        discovery_day = journal.monster_lore_discovery_days.get(entry.id)
+        discovered = discovery_day is not None
+        _draw_journal_card(
+            screen,
+            card,
+            "discovered" if discovered else "unknown",
+        )
+        title_text = (
+            entry.title if discovered else "Unidentified creature"
+        )
+        title_label = font.render(title_text, True, settings.HUD_TEXT_COLOR)
+        screen.blit(title_label, (card.x + 16, card.y + 14))
+        status_text = small_font.render(
+            f"FOUND - DAY {discovery_day}"
+            if discovered
+            else "NOT YET IDENTIFIED",
+            True,
+            (
+                settings.RARITY_COLORS["Uncommon"]
+                if discovered
+                else settings.CONDITION_COLORS["Unusable"]
+            ),
+        )
+        screen.blit(status_text, (card.x + 16, card.y + 48))
+        detail = (
+            entry.description
+            if discovered
+            else "An old account may reveal what was seen."
+        )
+        _draw_wrapped_text(
+            screen,
+            small_font,
+            detail,
+            settings.HUD_TEXT_COLOR,
+            card.x + 16,
+            card.y + 82,
+            card.width - 32,
+        )
+
+
+def _draw_journal_artifacts(screen, font, small_font, content, journal):
+    row_height = 134
+    gap = 10
+    for index, artifact in enumerate(SPECIAL_ARTIFACTS):
+        card = pygame.Rect(
+            content.x,
+            content.y + index * (row_height + gap),
+            content.width,
+            row_height,
+        )
+        discovery_day = journal.discovered_special_artifacts.get(artifact.index)
+        discovered = discovery_day is not None
+        _draw_journal_card(
+            screen,
+            card,
+            "discovered" if discovered else "unknown",
+        )
+        title_text = (
+            artifact.name
+            if discovered
+            else f"Unidentified artifact {index + 1}"
+        )
+        title_label = font.render(title_text, True, settings.HUD_TEXT_COLOR)
+        screen.blit(title_label, (card.x + 16, card.y + 12))
+        status_text = small_font.render(
+            f"FOUND - DAY {discovery_day}"
+            if discovered
+            else "NOT YET FOUND",
+            True,
+            (
+                settings.RARITY_COLORS["Uncommon"]
+                if discovered
+                else settings.CONDITION_COLORS["Unusable"]
+            ),
+        )
+        screen.blit(status_text, (card.x + 16, card.y + 48))
+        detail = (
+            artifact.description
+            if discovered
+            else "Find this relic during your exploration to record it here."
+        )
+        _draw_wrapped_text(
+            screen,
+            small_font,
+            detail,
+            settings.HUD_TEXT_COLOR,
+            card.x + 16,
+            card.y + 78,
+            card.width - 32,
+        )
+
+
+def _format_upgrade_value(upgrade, value):
+    if upgrade.unit == "sec":
+        return f"{value:.2f} sec"
+    return f"{value:g} {upgrade.unit}"
+
+
+def _upgrade_benefit(key, current_value, next_value, unit):
+    if key == "shovel":
+        time_saved = current_value - next_value
+        return f"Digs {time_saved:.2f} sec faster"
+
+    increase = next_value - current_value
+    return f"+{increase:g} {unit}"
+
+
+def draw_treasure_exchange(
+    screen,
+    font,
+    small_font,
+    title_font,
+    progression,
+    inventory_stacks,
+    message,
+    message_color=None,
+    mouse_position=None,
+    pressed_position=None,
+):
+    """Draw the sellable backpack inventory and individual/Sell All actions."""
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(64, 32, settings.WINDOW_WIDTH - 128, 656)
+    _draw_panel(screen, panel)
+    title = title_font.render("TREASURE EXCHANGE", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, (panel.x + 24, panel.y + 14))
+    draw_button(
+        screen,
+        small_font,
+        exchange_close_button_rect(),
+        "X",
+        mouse_position,
+        pressed_position,
+    )
+
+    total_quantity = sum(stack.quantity for stack in inventory_stacks)
+    total_value = sum(
+        stack.quantity * stack.unit_price for stack in inventory_stacks
+    )
+    summary = font.render(
+        f"Coins: {progression.coins}  |  Backpack: {total_quantity} items"
+        f"  |  Sell all value: {total_value} coins",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(summary, (panel.x + 26, panel.y + 62))
+    if message:
+        status = small_font.render(
+            message,
+            True,
+            message_color or settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(status, (panel.x + 26, panel.y + 88))
+
+    if not inventory_stacks:
+        empty = font.render(
+            "Your backpack is empty. Find buried treasures to bring them here.",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(
+            empty,
+            empty.get_rect(center=(panel.centerx, panel.centery)),
+        )
+    else:
+        for stack, row, sell_rect in zip(
+            inventory_stacks,
+            exchange_item_rects(len(inventory_stacks)),
+            exchange_sell_button_rects(len(inventory_stacks)),
+        ):
+            draw_button(
+                screen,
+                small_font,
+                row,
+                None,
+                mouse_position,
+                pressed_position,
+            )
+            draw_treasure_icon(
+                screen,
+                stack.definition.index,
+                (row.x + 28, row.y + 21),
+                size=28,
+            )
+            name = font.render(
+                stack.definition.name,
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(name, (row.x + 50, row.y + 6))
+            details = small_font.render(
+                f"{stack.definition.rarity} | {stack.condition}"
+                f" | Qty {stack.quantity} | {stack.unit_price} coins each",
+                True,
+                settings.RARITY_COLORS[stack.definition.rarity],
+            )
+            screen.blit(details, (row.x + 50, row.y + 34))
+            draw_button(
+                screen,
+                small_font,
+                sell_rect,
+                f"SELL 1 ({stack.unit_price})",
+                mouse_position,
+                pressed_position,
+            )
+
+    draw_button(
+        screen,
+        font,
+        exchange_sell_all_button_rect(),
+        f"SELL ALL ({total_value})",
+        mouse_position,
+        pressed_position,
+    )
+    controls = small_font.render(
+        "Click SELL 1 or SELL ALL  |  E: Sell all  |  ESC: Leave exchange",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls,
+        controls.get_rect(
+            midbottom=(panel.centerx, panel.bottom - 12)
+        ),
+    )
+
+
+def draw_shop(
+    screen,
+    font,
+    small_font,
+    title_font,
+    progression,
+    carried_treasures,
+    selected_upgrade_index,
+    message,
+    message_color=None,
+    mouse_position=None,
+    pressed_position=None,
+):
+    """Draw the supply shop upgrades and purchase feedback."""
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    _draw_panel(screen, panel)
+
+    title = title_font.render("BEACH SUPPLY SHOP", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, (panel.x + 28, panel.y + 14))
+
+    draw_button(
+        screen,
+        small_font,
+        shop_close_button_rect(),
+        "X",
+        mouse_position,
+        pressed_position,
+    )
+
+    capacity = int(progression.current_upgrade("backpack").value)
+    shop_summary = font.render(
+        f"Coins: {progression.coins}     Backpack: "
+        f"{len(carried_treasures)}/{capacity}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(shop_summary, (panel.x + 30, panel.y + 62))
+    draw_button(
+        screen,
+        small_font,
+        shop_buy_button_rect(),
+        "BUY SELECTED",
+        mouse_position,
+        pressed_position,
+    )
+
+    if message:
+        shop_status = small_font.render(
+            message,
+            True,
+            message_color or settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(shop_status, (panel.x + 30, panel.y + 100))
+
+    upgrade_keys = tuple(UPGRADE_CATALOG)
+    for index, (key, row) in enumerate(
+        zip(upgrade_keys, shop_upgrade_rects())
+    ):
+        upgrade = UPGRADE_CATALOG[key]
+        current = progression.current_upgrade(key)
+        next_level = progression.next_upgrade(key)
+        draw_button(
+            screen,
+            small_font,
+            row,
+            None,
+            mouse_position,
+            pressed_position,
+            index == selected_upgrade_index,
+        )
+
+        draw_item_icon(
+            screen,
+            key,
+            (row.x + 34, row.y + 42),
+            size=38,
+        )
+        name_text = font.render(upgrade.name, True, settings.HUD_TEXT_COLOR)
+        screen.blit(name_text, (row.x + 64, row.y + 8))
+
+        current_text = small_font.render(
+            f"Current Level {current.level}: "
+            f"{upgrade.effect} {_format_upgrade_value(upgrade, current.value)}",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(current_text, (row.x + 64, row.y + 38))
+
+        if next_level is None:
+            next_text = small_font.render(
+                "Next level: MAX",
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(next_text, (row.x + 64, row.y + 66))
+        else:
+            next_text = small_font.render(
+                f"Next Level {next_level.level}: "
+                f"{_format_upgrade_value(upgrade, next_level.value)}"
+                f"  |  Price: {next_level.price} coins",
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(next_text, (row.x + 64, row.y + 62))
+            benefit = _upgrade_benefit(
+                key,
+                current.value,
+                next_level.value,
+                upgrade.unit,
+            )
+            benefit_text = small_font.render(
+                f"Benefit: {benefit}",
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(benefit_text, (row.x + 64, row.y + 84))
+
+    controls = small_font.render(
+        "Click an upgrade, then BUY  |  SPACE: Buy  |  ESC: Leave shop",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls,
+        controls.get_rect(
+            midbottom=(panel.centerx, panel.bottom - 16)
+        ),
+    )
+
+
+def draw_customization(
+    screen,
+    font,
+    small_font,
+    title_font,
+    wardrobe,
+    coins,
+    selected_category_index,
+    selected_item_index,
+    message,
+    message_color=None,
+    mouse_position=None,
+    pressed_position=None,
+):
+    """Draw the wardrobe, live preview, and mouse/keyboard actions."""
+    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    _draw_panel(screen, panel)
+
+    title = title_font.render("BEACHCOMBER STYLE", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, (panel.x + 28, panel.y + 14))
+
+    draw_button(
+        screen,
+        small_font,
+        wardrobe_close_button_rect(),
+        "X",
+        mouse_position,
+        pressed_position,
+    )
+
+    coin_text = font.render(
+        f"Coins: {coins}",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        coin_text,
+        coin_text.get_rect(topright=(panel.right - 74, panel.y + 28)),
+    )
+
+    for index, ((category, label), category_rect) in enumerate(
+        zip(COSMETIC_CATEGORIES, wardrobe_category_rects())
+    ):
+        draw_button(
+            screen,
+            font,
+            category_rect,
+            label,
+            mouse_position,
+            pressed_position,
+            index == selected_category_index,
+        )
+
+    category = COSMETIC_CATEGORIES[selected_category_index][0]
+    items = COSMETICS_BY_CATEGORY[category]
+    selected_item = items[selected_item_index]
+    item_rects = wardrobe_item_rects(selected_category_index)
+
+    for index, (item, item_rect) in enumerate(
+        zip(items, item_rects)
+    ):
+        draw_button(
+            screen,
+            small_font,
+            item_rect,
+            None,
+            mouse_position,
+            pressed_position,
+            index == selected_item_index,
+        )
+
+        name_text = small_font.render(item.name, True, settings.HUD_TEXT_COLOR)
+        screen.blit(name_text, (item_rect.x + 12, item_rect.y + 8))
+
+        if wardrobe.equipped[category] == item.item_id:
+            state_text = "EQUIPPED"
+            state_color = settings.CONDITION_COLORS["Brand New"]
+        elif wardrobe.owns(item.item_id):
+            state_text = "OWNED"
+            state_color = settings.CONDITION_COLORS["Working"]
+        else:
+            state_text = f"{item.price} coins"
+            state_color = settings.CONDITION_COLORS["Broken"]
+        state = small_font.render(state_text, True, state_color)
+        screen.blit(state, (item_rect.x + 12, item_rect.y + 34))
+
+    preview_rect = pygame.Rect(
+        item_rects[0].right + 24,
+        panel.y + 82,
+        panel.right - (item_rects[0].right + 24) - 28,
+        366,
+    )
+    _draw_panel(screen, preview_rect)
+    preview_title = font.render("PREVIEW", True, settings.HUD_TEXT_COLOR)
+    screen.blit(
+        preview_title,
+        preview_title.get_rect(midtop=(preview_rect.centerx, preview_rect.y + 14)),
+    )
+
+    preview_cosmetics = wardrobe.equipped.copy()
+    preview_cosmetics[category] = selected_item.item_id
+    character_surface = pygame.Surface(
+        (settings.PLAYER_WIDTH, settings.PLAYER_HEIGHT),
+        pygame.SRCALPHA,
+    )
+    draw_character(character_surface, character_surface.get_rect(), preview_cosmetics)
+    enlarged_character = pygame.transform.scale(character_surface, (152, 216))
+    screen.blit(
+        enlarged_character,
+        enlarged_character.get_rect(
+            center=(preview_rect.centerx, preview_rect.y + 164)
+        ),
+    )
+
+    _draw_wrapped_text(
+        screen,
+        small_font,
+        selected_item.description,
+        settings.HUD_TEXT_COLOR,
+        preview_rect.x + 18,
+        preview_rect.y + 292,
+        preview_rect.width - 36,
+    )
+
+    status_panel = pygame.Rect(
+        item_rects[0].x,
+        panel.y + 454,
+        panel.right - item_rects[0].x - 28,
+        82,
+    )
+    _draw_panel(screen, status_panel)
+    if message:
+        status_text = small_font.render(
+            message,
+            True,
+            message_color or settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(status_text, (status_panel.x + 16, status_panel.y + 12))
+
+    if wardrobe.equipped[category] == selected_item.item_id:
+        action_label = "EQUIPPED"
+    elif wardrobe.owns(selected_item.item_id):
+        action_label = "EQUIP"
+    else:
+        action_label = f"BUY {selected_item.price}"
+    action_rects = wardrobe_action_button_rects()
+    draw_button(
+        screen,
+        small_font,
+        action_rects[0],
+        action_label,
+        mouse_position,
+        pressed_position,
+    )
+    draw_button(
+        screen,
+        small_font,
+        action_rects[1],
+        "UNEQUIP",
+        mouse_position,
+        pressed_position,
+    )
+
+    controls = small_font.render(
+        "Click items or use arrows    SPACE: Equip / Buy    "
+        "U: Unequip    C / ESC: Close",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        controls,
+        controls.get_rect(
+            midbottom=(panel.centerx, panel.bottom - 16)
+        ),
+    )

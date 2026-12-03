@@ -1,0 +1,1956 @@
+"""Application setup and main loop for Beachcomber."""
+
+import pygame
+
+from game import settings
+from game.audio import AudioManager
+from game.bonfire import BonfireSystem
+from game.camera import Camera
+from game.collection import CollectionBook
+from game.collision_debug import draw_collision_debug
+from game.customization import (
+    COSMETIC_CATEGORIES,
+    COSMETICS_BY_CATEGORY,
+    CosmeticWardrobe,
+)
+from game.detector_indicator import draw_proximity_indicator
+from game.day_night import DayNightCycle
+from game.effects import EnvironmentEffects
+from game.house import (
+    HouseProgress,
+    SLEEP_FADE_SECONDS,
+    SLEEP_OPTIONS,
+    draw_house_prompt,
+    sleep_button_rects,
+)
+from game.hud import (
+    collection_close_button_rect,
+    collection_entry_rects,
+    draw_collection_index,
+    draw_customization,
+    draw_dialogue_box,
+    draw_game_hud,
+    draw_story_journal,
+    draw_shop,
+    draw_treasure_exchange,
+    exchange_close_button_rect,
+    exchange_sell_all_button_rect,
+    exchange_sell_button_rects,
+    STORY_JOURNAL_TABS,
+    story_journal_close_button_rect,
+    story_journal_tab_rects,
+    shop_buy_button_rect,
+    shop_close_button_rect,
+    shop_upgrade_rects,
+    wardrobe_action_button_rects,
+    wardrobe_category_rects,
+    wardrobe_close_button_rect,
+    wardrobe_item_rects,
+)
+from game.locations import HIDDEN_LOCATIONS, STARTING_STORY_ARTIFACTS
+from game.menus import (
+    MENU_OPTIONS,
+    NEW_GAME_CONFIRMATION_OPTIONS,
+    PAUSE_OPTIONS,
+    RESULT_OPTIONS,
+    SETTINGS_OPTIONS,
+    draw_main_menu,
+    draw_new_game_confirmation,
+    draw_pause_menu,
+    draw_results_screen,
+    draw_settings_menu,
+    main_menu_button_rects,
+    new_game_confirmation_button_rects,
+    pause_menu_button_rects,
+    results_button_rects,
+    settings_button_rects,
+    settings_slider_rects,
+)
+from game.narrative import DialogueSession, npc_dialogue_for
+from game.npcs import (
+    ShopkeeperManager,
+    StoryNPCManager,
+    marketplace_services_available,
+)
+from game.night_monster import NightMonster
+from game.player import Player
+from game.preferences import GamePreferences
+from game.sand_snake import SandSnake
+from game.session import GameSession
+from game.story import StoryJournal
+from game.treasure import (
+    ANCIENT_COMPASS_INDEX,
+    CarriedTreasure,
+    EXPEDITION_KEY_INDEX,
+    SPECIAL_ARTIFACTS,
+    TREASURE_CATALOG,
+    WATCH_TREASURE_INDEX,
+    TreasureField,
+)
+from game.upgrades import UPGRADE_CATALOG, UpgradeManager
+from game.ui import button_at, draw_beach_cursor
+from game.wildlife import BeachWildlife
+from game.world import BeachWorld
+
+
+def draw_beach(screen):
+    """Draw a screen-sized beach beside the ocean."""
+    screen.fill(settings.SAND_COLOR)
+    shoreline_x = round(screen.get_width() * 0.7)
+    pygame.draw.rect(
+        screen,
+        settings.OCEAN_COLOR,
+        (
+            shoreline_x,
+            0,
+            screen.get_width() - shoreline_x,
+            screen.get_height(),
+        ),
+    )
+    pygame.draw.rect(
+        screen,
+        settings.SHALLOW_WATER_COLOR,
+        (
+            shoreline_x - 16,
+            0,
+            24,
+            screen.get_height(),
+        ),
+    )
+    for y in range(24, screen.get_height(), 84):
+        pygame.draw.ellipse(
+            screen,
+            settings.FOAM_COLOR,
+            (shoreline_x - 4, y, 8, 24),
+        )
+
+
+def run():
+    """Initialize Pygame and run the application until the window closes."""
+    pygame.init()
+    screen = pygame.display.set_mode(
+        (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT)
+    )
+    sleep_fade_surface = pygame.Surface(
+        (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+        pygame.SRCALPHA,
+    )
+    pygame.mouse.set_visible(False)
+    pygame.display.set_caption(settings.WINDOW_TITLE)
+    clock = pygame.time.Clock()
+    font = pygame.font.Font(None, 28)
+    small_font = pygame.font.Font(None, 23)
+    title_font = pygame.font.Font(None, 42)
+    collection = CollectionBook()
+    house_progress = HouseProgress()
+    story_journal = StoryJournal()
+    for artifact in SPECIAL_ARTIFACTS:
+        if (
+            story_journal.has_found_artifact(artifact.index)
+            and collection.quantity(artifact.index) == 0
+        ):
+            collection.record(
+                CarriedTreasure(artifact, "Working", 0)
+            )
+    progression = UpgradeManager()
+    if not progression.collection_discoveries_synced:
+        if progression.carried_treasures:
+            collection.record_many(progression.carried_treasures)
+        progression.mark_collection_discoveries_synced()
+    wardrobe = CosmeticWardrobe()
+    spawn_player = Player()
+    world = BeachWorld(spawn_player.rect)
+    house = world.player_house
+    bonfire_system = BonfireSystem(world)
+    shopkeepers = ShopkeeperManager(world.market_locations)
+    story_npcs = StoryNPCManager()
+    wildlife = BeachWildlife(
+        world.bounds,
+        world.solid_rects,
+        world.river,
+        world.shoreline,
+    )
+    day_night = DayNightCycle(start_hour=house_progress.start_hour)
+    night_monster = NightMonster(world.bounds, world.solid_rects)
+    sand_snake = SandSnake(world.bounds, world.solid_rects)
+    world_actors = wildlife.actors
+    preferences = GamePreferences()
+    audio = AudioManager(preferences)
+    camera = Camera()
+    effects = EnvironmentEffects(
+        settings.WORLD_WIDTH,
+        settings.WORLD_HEIGHT,
+        shoreline=world.shoreline,
+    )
+    player = None
+    treasures = None
+    session = None
+    app_state = "menu"
+    overlay_return_state = "menu"
+    selected_menu_index = 0
+    selected_new_game_confirmation_index = 0
+    selected_sleep_option_index = 0
+    selected_pause_index = 0
+    selected_results_index = 0
+    selected_settings_index = 0
+    settings_return_state = "menu"
+    particles_enabled = True
+    message = ""
+    message_color = settings.HUD_TEXT_COLOR
+    message_timer = 0
+    story_notification = ""
+    story_notification_timer = 0
+    story_notification_queue = []
+    selected_item_index = 1
+    selected_story_journal_tab = "STORY"
+    selected_upgrade_index = 0
+    selected_cosmetic_category_index = 0
+    selected_cosmetic_item_index = 0
+    shop_message = ""
+    shop_message_color = settings.HUD_TEXT_COLOR
+    customization_message = ""
+    customization_message_color = settings.HUD_TEXT_COLOR
+    dig_progress = 0
+    dig_attempted = False
+    elapsed = 0
+    mouse_position = None
+    mouse_down_position = None
+    click_feedback_position = None
+    click_feedback_until = 0
+    collision_debug = False
+    active_dialogue = None
+    defeat_animation_timer = 0.0
+    defeating_monster = None
+    sleep_transition_phase = None
+    sleep_transition_elapsed = 0.0
+    running = True
+
+    def begin_session():
+        nonlocal player, treasures, session, app_state
+        nonlocal message, message_timer, dig_progress, dig_attempted
+        nonlocal active_dialogue, defeat_animation_timer, defeating_monster
+        night_monster.dismiss()
+        sand_snake.dismiss()
+        house.reset_session()
+        bonfire_system.reset()
+        player = Player()
+        treasures = TreasureField(
+            settings.TREASURE_COUNT,
+            player.rect,
+            world.bounds,
+            world.treasure_obstacles,
+        )
+        add_story_artifacts(STARTING_STORY_ARTIFACTS)
+        for location in HIDDEN_LOCATIONS:
+            if location.id in story_journal.discovered_location_ids:
+                add_story_artifacts(location.reward_artifacts)
+        session = GameSession()
+        app_state = "playing"
+        camera.initialized = False
+        camera.follow(player.rect, 0, world.bounds)
+        message = ""
+        message_timer = 0
+        dig_progress = 0
+        dig_attempted = False
+        active_dialogue = None
+        defeat_animation_timer = 0.0
+        defeating_monster = None
+
+    def return_to_main_menu():
+        nonlocal player, treasures, session, app_state
+        nonlocal message, message_timer, dig_progress, dig_attempted
+        nonlocal active_dialogue, defeat_animation_timer, defeating_monster
+        night_monster.dismiss()
+        sand_snake.dismiss()
+        house.reset_session()
+        bonfire_system.reset()
+        player = None
+        treasures = None
+        session = None
+        app_state = "menu"
+        camera.offset.update(0, 0)
+        camera.initialized = True
+        message = ""
+        message_timer = 0
+        dig_progress = 0
+        dig_attempted = False
+        active_dialogue = None
+        defeat_animation_timer = 0.0
+        defeating_monster = None
+
+    def record_dawn_progress(days_crossed):
+        nonlocal message, message_color, message_timer
+        if days_crossed <= 0 or session is None:
+            return
+        session.record_survived_days(days_crossed)
+        bonus = settings.NIGHT_SURVIVAL_BONUS * days_crossed
+        progression.add_coins(bonus)
+        session.record_survival_bonus(bonus)
+        message = (
+            f"Day {session.days_survived} survived! "
+            f"+{bonus} coins."
+        )
+        message_color = settings.RARITY_COLORS["Uncommon"]
+        message_timer = 4.0
+        house_progress.save_time(day_night.total_game_seconds)
+
+    def activate_sleep_option(index):
+        nonlocal app_state, selected_sleep_option_index
+        nonlocal sleep_transition_phase, sleep_transition_elapsed
+        selected_sleep_option_index = index
+        if SLEEP_OPTIONS[index] == "Cancel":
+            app_state = "house"
+            return
+        if not day_night.is_night:
+            app_state = "house"
+            return
+        night_monster.dismiss()
+        sand_snake.dismiss()
+        sleep_transition_phase = "out"
+        sleep_transition_elapsed = 0.0
+        app_state = "sleep_transition"
+
+    def activate_new_game_confirmation(index):
+        nonlocal app_state, selected_new_game_confirmation_index
+        selected_new_game_confirmation_index = index
+        if NEW_GAME_CONFIRMATION_OPTIONS[index] == "Cancel":
+            app_state = "menu"
+            return
+
+        collection.reset()
+        progression.reset()
+        wardrobe.reset()
+        story_journal.reset()
+        house_progress.reset()
+        day_night.reset(settings.IN_GAME_START_HOUR)
+        synchronize_location_access()
+        begin_session()
+
+    def begin_defeat_animation(monster):
+        nonlocal app_state, defeat_animation_timer, defeating_monster
+        defeating_monster = monster
+        monster.start_eating()
+        defeat_animation_timer = monster.EATING_SECONDS
+        if monster is sand_snake:
+            night_monster.dismiss()
+        else:
+            sand_snake.dismiss()
+        bonfire_system.reset()
+        app_state = "defeat_animation"
+
+    def close_overlay():
+        nonlocal app_state, dig_progress, dig_attempted
+        app_state = overlay_return_state
+        dig_progress = 0
+        dig_attempted = False
+
+    def nearby_market_location():
+        if player is None:
+            return None
+        return world.nearby_market_location(player.collision_rect)
+
+    def nearby_story_npc():
+        if player is None:
+            return None
+        return story_npcs.nearby_npc(
+            player.collision_rect,
+            story_journal.unlocked_location_ids,
+        )
+
+    def mystery_environment_zone():
+        if (
+            player is None
+            or house.inside
+            or app_state != "playing"
+            or not day_night.is_night
+        ):
+            return None
+        if player.collision_rect.centery < settings.BEACH_ZONE_BOTTOM:
+            return "shore"
+        ruins = world.hidden_locations["overgrown_ruins"]
+        if (
+            ruins.id in story_journal.unlocked_location_ids
+            and pygame.Rect(*ruins.bounds).colliderect(
+                player.collision_rect
+            )
+        ):
+            return "ruins"
+        return None
+
+    def advance_dialogue():
+        nonlocal active_dialogue
+        if active_dialogue is not None and not active_dialogue.advance():
+            active_dialogue = None
+
+    def bonfire_placement_position():
+        directions = {
+            "up": (0, -64),
+            "down": (0, 64),
+            "left": (-64, 0),
+            "right": (64, 0),
+        }
+        offset = directions.get(player.animation.pose.direction, (0, 64))
+        return (
+            player.collision_rect.centerx + offset[0],
+            player.collision_rect.centery + offset[1],
+        )
+
+    def nearby_shopkeeper():
+        location = nearby_market_location()
+        if location is None:
+            return None
+        return shopkeepers.for_location(location.key)
+
+    def open_market_location(location):
+        nonlocal app_state, overlay_return_state
+        nonlocal shop_message, customization_message
+        nonlocal dig_progress, dig_attempted
+        nonlocal message, message_color, message_timer
+        if not marketplace_services_available(day_night.phase):
+            message = "The marketplace is closed until sunrise."
+            message_color = settings.CONDITION_COLORS["Unusable"]
+            message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+            return
+        overlay_return_state = "playing"
+        dig_progress = 0
+        dig_attempted = False
+        if location.key == "exchange":
+            app_state = "exchange"
+            shop_message = ""
+        elif location.key == "supply":
+            app_state = "shop"
+            shop_message = ""
+        else:
+            app_state = "wardrobe"
+            customization_message = ""
+
+    def deny_market_transaction():
+        nonlocal shop_message, shop_message_color
+        if marketplace_services_available(day_night.phase):
+            return False
+        shop_message = "The marketplace is closed until sunrise."
+        shop_message_color = settings.CONDITION_COLORS["Unusable"]
+        return True
+
+    def sell_one_treasure(item_index, condition):
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        sold_item = progression.sell_one_treasure(item_index, condition)
+        if sold_item is None:
+            shop_message = "That item is no longer in your backpack."
+            shop_message_color = settings.HUD_TEXT_COLOR
+            return
+
+        if session is not None:
+            session.record_sale(sold_item.coin_value, ())
+        shop_message = (
+            f"Sold {sold_item.definition.name} for "
+            f"{sold_item.coin_value} coins."
+        )
+        shop_message_color = settings.CONDITION_COLORS["Brand New"]
+
+    def sell_all_treasures():
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        item_count = len(progression.carried_treasures)
+        if item_count == 0:
+            shop_message = "Your backpack is empty."
+            shop_message_color = settings.HUD_TEXT_COLOR
+            return
+
+        sale_total = progression.sell_backpack()
+        if session is not None:
+            session.record_sale(sale_total, ())
+
+        shop_message = (
+            f"Sold {item_count} treasure(s) for "
+            f"{sale_total} coins!"
+        )
+        shop_message_color = settings.CONDITION_COLORS["Brand New"]
+
+    def activate_menu_option(index):
+        nonlocal app_state, overlay_return_state, selected_menu_index
+        nonlocal selected_new_game_confirmation_index
+        nonlocal selected_settings_index, settings_return_state
+        nonlocal running
+        selected_menu_index = index
+        choice = MENU_OPTIONS[index]
+        if choice == "Continue":
+            begin_session()
+        elif choice == "New Game":
+            selected_new_game_confirmation_index = 0
+            app_state = "new_game_confirmation"
+        elif choice == "Collection":
+            overlay_return_state = "menu"
+            app_state = "collection"
+        elif choice == "Story Journal":
+            overlay_return_state = "menu"
+            app_state = "story"
+        elif choice == "Settings":
+            settings_return_state = "menu"
+            selected_settings_index = 0
+            app_state = "settings"
+        elif choice == "Quit":
+            running = False
+
+    def activate_pause_option(index):
+        nonlocal app_state, running
+        choice = PAUSE_OPTIONS[index]
+        if choice == "Resume":
+            app_state = "house" if house.inside else "playing"
+        elif choice == "Main Menu":
+            return_to_main_menu()
+        elif choice == "Quit":
+            running = False
+
+    def activate_results_option(index):
+        nonlocal app_state
+        if RESULT_OPTIONS[index] == "Play Again":
+            begin_session()
+        else:
+            return_to_main_menu()
+
+    def purchase_upgrade():
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        upgrade_keys = tuple(UPGRADE_CATALOG)
+        key = upgrade_keys[selected_upgrade_index]
+        next_level = progression.next_upgrade(key)
+        if next_level is None:
+            shop_message = "This upgrade is already at max level."
+            shop_message_color = settings.CONDITION_COLORS["Broken"]
+        elif progression.purchase(key):
+            upgrade_name = UPGRADE_CATALOG[key].name
+            shop_message = (
+                f"{upgrade_name} upgraded to level {next_level.level}!"
+            )
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = "Not enough coins for that upgrade."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def equip_selected_cosmetic():
+        nonlocal customization_message, customization_message_color
+        if not marketplace_services_available(day_night.phase):
+            customization_message = (
+                "The boutique is closed until sunrise."
+            )
+            customization_message_color = (
+                settings.CONDITION_COLORS["Unusable"]
+            )
+            return
+        category = COSMETIC_CATEGORIES[selected_cosmetic_category_index][0]
+        selected_cosmetic = COSMETICS_BY_CATEGORY[category][
+            selected_cosmetic_item_index
+        ]
+        result = wardrobe.purchase_or_equip(
+            selected_cosmetic.item_id,
+            progression,
+        )
+        if result == "purchased":
+            customization_message = (
+                f"Purchased and equipped {selected_cosmetic.name}."
+            )
+            customization_message_color = settings.CONDITION_COLORS["Brand New"]
+        elif result == "equipped":
+            customization_message = f"Equipped {selected_cosmetic.name}."
+            customization_message_color = settings.CONDITION_COLORS["Working"]
+        elif result == "already_equipped":
+            customization_message = (
+                f"{selected_cosmetic.name} is already equipped."
+            )
+            customization_message_color = settings.HUD_TEXT_COLOR
+        else:
+            customization_message = "Not enough coins for that cosmetic."
+            customization_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def change_settings_slider(index, screen_x, persist):
+        track = settings_slider_rects()[index]
+        ratio = max(0.0, min(1.0, (screen_x - track.left) / track.width))
+        preference_names = (
+            "master_volume",
+            "sfx_volume",
+            "ambient_volume",
+            "monster_volume",
+        )
+        setattr(preferences, preference_names[index], round(ratio, 2))
+        audio.apply_preferences(preferences)
+
+        if persist:
+            preferences.save()
+
+    def adjust_settings_slider(index, direction):
+        preference_names = (
+            "master_volume",
+            "sfx_volume",
+            "ambient_volume",
+            "monster_volume",
+        )
+        preference_name = preference_names[index]
+        current_value = getattr(preferences, preference_name)
+        updated_value = max(
+            0.0,
+            min(1.0, current_value + 0.05 * direction),
+        )
+        setattr(preferences, preference_name, round(updated_value, 2))
+        audio.apply_preferences(preferences)
+        preferences.save()
+
+    def activate_settings_option(index):
+        nonlocal app_state, particles_enabled
+        if index == 4:
+            preferences.muted = not preferences.muted
+            audio.apply_preferences(preferences)
+            preferences.save()
+        elif index == 5:
+            particles_enabled = not particles_enabled
+        elif index == 6:
+            app_state = settings_return_state
+
+    def clicked_button_index(rectangles, position):
+        index = button_at(rectangles, position)
+        if index is None or mouse_down_position is None:
+            return None
+        if not rectangles[index].collidepoint(mouse_down_position):
+            return None
+        return index
+
+    def synchronize_location_access():
+        world.set_unlocked_locations(story_journal.unlocked_location_ids)
+        night_monster.solid_rects = world.solid_rects
+        sand_snake.solid_rects = world.solid_rects
+
+    def add_story_artifacts(artifact_spawns):
+        if treasures is None:
+            return
+        for spawn in artifact_spawns:
+            if story_journal.has_found_artifact(spawn.treasure_index):
+                continue
+            treasures.add_fixed_treasure(
+                spawn.treasure_index,
+                spawn.position,
+                world.solid_rects,
+            )
+
+    synchronize_location_access()
+
+    def click_started_and_ended(rect, position):
+        return (
+            mouse_down_position is not None
+            and rect.collidepoint(mouse_down_position)
+            and rect.collidepoint(position)
+        )
+
+    while running:
+        delta_time = clock.tick(settings.FPS) / 1000
+        elapsed += delta_time
+        detector_active = False
+        digging_active = False
+        player_moving = False
+        sand_snake_moving = False
+        sand_snake_warning = False
+        sand_snake_position = None
+        shadow_monster_position = None
+        player_world_position = None
+        effects.update(delta_time)
+        house.update(delta_time)
+        if app_state in ("playing", "house"):
+            dawn_crossed = False
+            if active_dialogue is None:
+                dawn_crossed = day_night.advance(delta_time)
+                bonfire_system.update(delta_time)
+            if dawn_crossed:
+                record_dawn_progress(day_night.dawns_crossed_last_advance)
+        wildlife.update(delta_time * day_night.wildlife_activity)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+                continue
+            if event.type == pygame.MOUSEMOTION:
+                mouse_position = event.pos
+                if (
+                    app_state == "settings"
+                    and mouse_down_position is not None
+                ):
+                    slider_index = button_at(
+                        settings_slider_rects(),
+                        mouse_down_position,
+                    )
+                    if slider_index is not None:
+                        selected_settings_index = slider_index
+                        change_settings_slider(
+                            slider_index,
+                            event.pos[0],
+                            persist=False,
+                        )
+                continue
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                mouse_position = event.pos
+                if event.button == 1:
+                    mouse_down_position = event.pos
+                continue
+            if event.type == pygame.MOUSEBUTTONUP:
+                mouse_position = event.pos
+                if event.button == 1:
+                    if active_dialogue is not None:
+                        advance_dialogue()
+                    elif (
+                        app_state == "playing"
+                        and bonfire_system.placement_mode
+                    ):
+                        if bonfire_system.place(bonfire_placement_position()):
+                            message = "Bonfire built. Its fire keeps the shadow away."
+                            message_color = settings.RARITY_COLORS["Uncommon"]
+                        else:
+                            message = "That is not a safe place for a bonfire."
+                            message_color = settings.CONDITION_COLORS["Unusable"]
+                        message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                    elif app_state == "playing":
+                        for location in world.market_locations:
+                            counter_rect = camera.apply(location.counter_rect)
+                            shopkeeper = shopkeepers.for_location(location.key)
+                            if shopkeeper is None:
+                                continue
+                            shopkeeper_rect = camera.apply(shopkeeper.rect)
+                            if (
+                                click_started_and_ended(counter_rect, event.pos)
+                                or click_started_and_ended(
+                                    shopkeeper_rect,
+                                    event.pos,
+                                )
+                            ):
+                                if world.is_near_market_location(
+                                    player.collision_rect,
+                                    location,
+                                ):
+                                    open_market_location(location)
+                                else:
+                                    message = (
+                                        f"Walk up to the {location.name} counter "
+                                        "to interact."
+                                    )
+                                    message_color = settings.HUD_TEXT_COLOR
+                                    message_timer = (
+                                        settings.TREASURE_FOUND_MESSAGE_DURATION
+                                    )
+                                break
+                    elif app_state == "menu":
+                        clicked_index = clicked_button_index(
+                            main_menu_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            activate_menu_option(clicked_index)
+                    elif app_state == "new_game_confirmation":
+                        clicked_index = clicked_button_index(
+                            new_game_confirmation_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            activate_new_game_confirmation(clicked_index)
+                    elif app_state == "sleep_confirmation":
+                        clicked_index = clicked_button_index(
+                            sleep_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            activate_sleep_option(clicked_index)
+                    elif app_state == "paused":
+                        clicked_index = clicked_button_index(
+                            pause_menu_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            selected_pause_index = clicked_index
+                            activate_pause_option(clicked_index)
+                    elif app_state == "results":
+                        clicked_index = clicked_button_index(
+                            results_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            selected_results_index = clicked_index
+                            activate_results_option(clicked_index)
+                    elif app_state == "settings":
+                        slider_index = (
+                            button_at(
+                                settings_slider_rects(),
+                                mouse_down_position,
+                            )
+                            if mouse_down_position is not None
+                            else None
+                        )
+                        if slider_index is not None:
+                            selected_settings_index = slider_index
+                            change_settings_slider(
+                                slider_index,
+                                event.pos[0],
+                                persist=True,
+                            )
+                        else:
+                            clicked_index = clicked_button_index(
+                                settings_button_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                selected_settings_index = clicked_index
+                                if clicked_index < 4:
+                                    track = settings_slider_rects()[
+                                        clicked_index
+                                    ]
+                                    if track.collidepoint(event.pos):
+                                        change_settings_slider(
+                                            clicked_index,
+                                            event.pos[0],
+                                            persist=True,
+                                        )
+                                else:
+                                    activate_settings_option(clicked_index)
+                    elif app_state == "collection":
+                        if click_started_and_ended(
+                            collection_close_button_rect(),
+                            event.pos,
+                        ):
+                            close_overlay()
+                        else:
+                            clicked_index = clicked_button_index(
+                                collection_entry_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                selected_item_index = clicked_index + 1
+                    elif app_state == "story":
+                        if click_started_and_ended(
+                            story_journal_close_button_rect(),
+                            event.pos,
+                        ):
+                            close_overlay()
+                        else:
+                            clicked_index = clicked_button_index(
+                                story_journal_tab_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                selected_story_journal_tab = (
+                                    STORY_JOURNAL_TABS[clicked_index]
+                                )
+                    elif app_state == "exchange":
+                        if click_started_and_ended(
+                            exchange_close_button_rect(),
+                            event.pos,
+                        ):
+                            close_overlay()
+                        elif click_started_and_ended(
+                            exchange_sell_all_button_rect(),
+                            event.pos,
+                        ):
+                            sell_all_treasures()
+                        else:
+                            clicked_index = clicked_button_index(
+                                exchange_sell_button_rects(
+                                    len(progression.inventory_stacks)
+                                ),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                stack = progression.inventory_stacks[clicked_index]
+                                sell_one_treasure(
+                                    stack.definition.index,
+                                    stack.condition,
+                                )
+                    elif app_state == "shop":
+                        if click_started_and_ended(
+                            shop_close_button_rect(),
+                            event.pos,
+                        ):
+                            close_overlay()
+                        elif click_started_and_ended(
+                            shop_buy_button_rect(),
+                            event.pos,
+                        ):
+                            purchase_upgrade()
+                        else:
+                            clicked_index = clicked_button_index(
+                                shop_upgrade_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                selected_upgrade_index = clicked_index
+                    elif app_state == "wardrobe":
+                        if click_started_and_ended(
+                            wardrobe_close_button_rect(),
+                            event.pos,
+                        ):
+                            close_overlay()
+                        else:
+                            clicked_index = clicked_button_index(
+                                wardrobe_category_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                selected_cosmetic_category_index = clicked_index
+                                selected_cosmetic_item_index = 0
+                            else:
+                                clicked_index = clicked_button_index(
+                                    wardrobe_item_rects(
+                                        selected_cosmetic_category_index
+                                    ),
+                                    event.pos,
+                                )
+                                if clicked_index is not None:
+                                    selected_cosmetic_item_index = clicked_index
+                                else:
+                                    action_index = clicked_button_index(
+                                        wardrobe_action_button_rects(),
+                                        event.pos,
+                                    )
+                                    if action_index == 0:
+                                        equip_selected_cosmetic()
+                                    elif action_index == 1:
+                                        category = COSMETIC_CATEGORIES[
+                                            selected_cosmetic_category_index
+                                        ][0]
+                                        wardrobe.unequip(category)
+                                        customization_message = (
+                                            "Reset to the free starting look."
+                                        )
+                                        customization_message_color = (
+                                            settings.HUD_TEXT_COLOR
+                                        )
+                if event.button == 1:
+                    click_feedback_position = event.pos
+                    click_feedback_until = pygame.time.get_ticks() + 140
+                    mouse_down_position = None
+                continue
+            if event.type != pygame.KEYDOWN:
+                continue
+
+            if active_dialogue is not None:
+                if event.key == pygame.K_ESCAPE:
+                    active_dialogue = None
+                elif event.key in (
+                    pygame.K_e,
+                    pygame.K_SPACE,
+                    pygame.K_RETURN,
+                    pygame.K_KP_ENTER,
+                ):
+                    advance_dialogue()
+                continue
+
+            if event.key == pygame.K_F3:
+                collision_debug = not collision_debug
+            elif app_state == "menu":
+                if event.key in (pygame.K_UP, pygame.K_DOWN):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_menu_index = (
+                        selected_menu_index + direction
+                    ) % len(MENU_OPTIONS)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    activate_menu_option(selected_menu_index)
+            elif app_state == "new_game_confirmation":
+                if event.key == pygame.K_ESCAPE:
+                    activate_new_game_confirmation(1)
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    selected_new_game_confirmation_index = (
+                        selected_new_game_confirmation_index + 1
+                    ) % len(NEW_GAME_CONFIRMATION_OPTIONS)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    activate_new_game_confirmation(
+                        selected_new_game_confirmation_index
+                    )
+            elif app_state == "sleep_confirmation":
+                if event.key == pygame.K_ESCAPE:
+                    activate_sleep_option(1)
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    selected_sleep_option_index = (
+                        selected_sleep_option_index + 1
+                    ) % len(SLEEP_OPTIONS)
+                elif event.key in (
+                    pygame.K_RETURN,
+                    pygame.K_KP_ENTER,
+                    pygame.K_SPACE,
+                ):
+                    activate_sleep_option(selected_sleep_option_index)
+            elif app_state == "house":
+                if event.key == pygame.K_ESCAPE:
+                    app_state = "paused"
+                    selected_pause_index = 0
+                elif event.key == pygame.K_e:
+                    if house.near_bed(player.collision_rect):
+                        if day_night.is_night:
+                            selected_sleep_option_index = 0
+                            app_state = "sleep_confirmation"
+                        else:
+                            message = "You can only sleep after nightfall."
+                            message_color = settings.HUD_TEXT_COLOR
+                            message_timer = (
+                                settings.TREASURE_FOUND_MESSAGE_DURATION
+                            )
+                    elif house.near_exit(player.collision_rect):
+                        house.exit(player)
+                        app_state = "playing"
+                        camera.initialized = False
+                        camera.follow(player.rect, 0, world.bounds)
+            elif app_state == "playing":
+                if event.key == pygame.K_ESCAPE:
+                    if bonfire_system.placement_mode:
+                        bonfire_system.cancel_placement()
+                    else:
+                        app_state = "paused"
+                        selected_pause_index = 0
+                        dig_progress = 0
+                        dig_attempted = False
+                elif event.key == pygame.K_b:
+                    if bonfire_system.placement_mode:
+                        bonfire_system.cancel_placement()
+                        message = "Bonfire placement cancelled."
+                    elif bonfire_system.begin_placement():
+                        message = (
+                            "Move to a clear outdoor spot, then press ENTER "
+                            "or click to place."
+                        )
+                    elif bonfire_system.driftwood < bonfire_system.BUILD_COST:
+                        message = (
+                            f"Gather {bonfire_system.BUILD_COST} driftwood "
+                            "to build a bonfire."
+                        )
+                    else:
+                        message = "You cannot build any more bonfires this run."
+                    message_color = settings.HUD_TEXT_COLOR
+                    message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    if bonfire_system.placement_mode:
+                        if bonfire_system.place(bonfire_placement_position()):
+                            message = "Bonfire built. Its fire keeps the shadow away."
+                            message_color = settings.RARITY_COLORS["Uncommon"]
+                        else:
+                            message = "That is not a safe place for a bonfire."
+                            message_color = settings.CONDITION_COLORS["Unusable"]
+                        message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                elif event.key == pygame.K_i:
+                    overlay_return_state = "playing"
+                    app_state = "collection"
+                elif event.key == pygame.K_j:
+                    overlay_return_state = "playing"
+                    app_state = "story"
+                elif (
+                    event.key == pygame.K_e
+                    and house.near_entrance(player.collision_rect)
+                ):
+                    house.enter(player)
+                    night_monster.dismiss()
+                    sand_snake.dismiss()
+                    dig_progress = 0
+                    dig_attempted = False
+                    app_state = "house"
+                elif event.key == pygame.K_e:
+                    interaction_message = bonfire_system.interact(
+                        player.collision_rect
+                    )
+                    if interaction_message is not None:
+                        message = interaction_message
+                        message_color = settings.HUD_TEXT_COLOR
+                        message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                    else:
+                        record = world.nearby_historical_record(
+                            player.collision_rect
+                        )
+                        npc = nearby_story_npc()
+                        if record is not None:
+                            if story_journal.discover_record(
+                                record.id,
+                                session.days_survived + 1,
+                            ):
+                                story_notification_queue.append(
+                                    record.notification
+                                )
+                            active_dialogue = DialogueSession(
+                                f"Record: {record.title}",
+                                (record.text,),
+                            )
+                            dig_progress = 0
+                            dig_attempted = False
+                        elif npc is not None:
+                            active_dialogue = DialogueSession(
+                                f"{npc.name} - {npc.role}",
+                                npc_dialogue_for(npc.npc_id, story_journal),
+                            )
+                            dig_progress = 0
+                            dig_attempted = False
+                        else:
+                            clue_location = world.nearby_location_clue(
+                                player.collision_rect,
+                                story_journal.discovered_location_ids,
+                                story_journal.discovered_location_clue_ids,
+                            )
+                            if clue_location is not None:
+                                message = clue_location.clue_message
+                                if story_journal.discover_location_clue(
+                                    clue_location.id,
+                                    session.days_survived + 1,
+                                ):
+                                    story_notification_queue.append(
+                                        f"{clue_location.name} clue added "
+                                        "to the Story Journal."
+                                    )
+                                message_color = settings.RARITY_COLORS["Uncommon"]
+                                message_timer = (
+                                    settings.TREASURE_FOUND_MESSAGE_DURATION
+                                )
+                            else:
+                                location = nearby_market_location()
+                                if location is not None:
+                                    open_market_location(location)
+                                else:
+                                    message = (
+                                        "Walk up to a shop counter to interact."
+                                    )
+                                    message_color = settings.HUD_TEXT_COLOR
+                                    message_timer = (
+                                        settings.TREASURE_FOUND_MESSAGE_DURATION
+                                    )
+            elif app_state == "paused":
+                if event.key == pygame.K_ESCAPE:
+                    app_state = "playing"
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_pause_index = (
+                        selected_pause_index + direction
+                    ) % len(PAUSE_OPTIONS)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    activate_pause_option(selected_pause_index)
+            elif app_state == "results":
+                if event.key == pygame.K_ESCAPE:
+                    return_to_main_menu()
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_results_index = (
+                        selected_results_index + direction
+                    ) % len(RESULT_OPTIONS)
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    activate_results_option(selected_results_index)
+            elif app_state == "settings":
+                if event.key == pygame.K_ESCAPE:
+                    app_state = settings_return_state
+                elif event.key in (pygame.K_DOWN, pygame.K_UP):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_settings_index = (
+                        selected_settings_index + direction
+                    ) % len(SETTINGS_OPTIONS)
+                elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+                    direction = 1 if event.key == pygame.K_RIGHT else -1
+                    if selected_settings_index < 4:
+                        adjust_settings_slider(
+                            selected_settings_index,
+                            direction,
+                        )
+                elif event.key in (
+                    pygame.K_RETURN,
+                    pygame.K_KP_ENTER,
+                    pygame.K_SPACE,
+                ):
+                    activate_settings_option(selected_settings_index)
+            elif app_state == "collection":
+                if event.key in (pygame.K_i, pygame.K_ESCAPE):
+                    close_overlay()
+                elif event.key in (pygame.K_RIGHT, pygame.K_DOWN):
+                    selected_item_index = (
+                        selected_item_index % len(TREASURE_CATALOG) + 1
+                    )
+                elif event.key in (pygame.K_LEFT, pygame.K_UP):
+                    selected_item_index = (
+                        (selected_item_index - 2) % len(TREASURE_CATALOG) + 1
+                    )
+            elif app_state == "story":
+                if event.key in (pygame.K_j, pygame.K_ESCAPE):
+                    close_overlay()
+                elif event.key in (
+                    pygame.K_LEFT,
+                    pygame.K_RIGHT,
+                    pygame.K_1,
+                    pygame.K_2,
+                    pygame.K_3,
+                    pygame.K_4,
+                    pygame.K_5,
+                ):
+                    if event.key == pygame.K_LEFT:
+                        direction = -1
+                        tab_index = STORY_JOURNAL_TABS.index(
+                            selected_story_journal_tab
+                        )
+                        selected_story_journal_tab = STORY_JOURNAL_TABS[
+                            (tab_index + direction) % len(STORY_JOURNAL_TABS)
+                        ]
+                    elif event.key == pygame.K_RIGHT:
+                        tab_index = STORY_JOURNAL_TABS.index(
+                            selected_story_journal_tab
+                        )
+                        selected_story_journal_tab = STORY_JOURNAL_TABS[
+                            (tab_index + 1) % len(STORY_JOURNAL_TABS)
+                        ]
+                    else:
+                        selected_story_journal_tab = STORY_JOURNAL_TABS[
+                            event.key - pygame.K_1
+                        ]
+            elif app_state == "exchange":
+                if event.key == pygame.K_ESCAPE:
+                    close_overlay()
+                elif event.key == pygame.K_e:
+                    sell_all_treasures()
+            elif app_state == "wardrobe":
+                if event.key in (pygame.K_c, pygame.K_ESCAPE):
+                    close_overlay()
+                elif event.key in (pygame.K_DOWN, pygame.K_UP):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_cosmetic_category_index = (
+                        selected_cosmetic_category_index + direction
+                    ) % len(COSMETIC_CATEGORIES)
+                    selected_cosmetic_item_index = 0
+                elif event.key in (pygame.K_RIGHT, pygame.K_LEFT):
+                    category = COSMETIC_CATEGORIES[
+                        selected_cosmetic_category_index
+                    ][0]
+                    items = COSMETICS_BY_CATEGORY[category]
+                    direction = 1 if event.key == pygame.K_RIGHT else -1
+                    selected_cosmetic_item_index = (
+                        selected_cosmetic_item_index + direction
+                    ) % len(items)
+                elif event.key == pygame.K_SPACE:
+                    equip_selected_cosmetic()
+                elif event.key == pygame.K_u:
+                    category = COSMETIC_CATEGORIES[
+                        selected_cosmetic_category_index
+                    ][0]
+                    wardrobe.unequip(category)
+                    customization_message = (
+                        f"Reset "
+                        f"{COSMETIC_CATEGORIES[selected_cosmetic_category_index][1]} "
+                        "to its free default."
+                    )
+                    customization_message_color = settings.HUD_TEXT_COLOR
+            elif app_state == "shop":
+                if event.key == pygame.K_ESCAPE:
+                    close_overlay()
+                elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
+                    selected_upgrade_index = (
+                        selected_upgrade_index + 1
+                    ) % len(UPGRADE_CATALOG)
+                elif event.key in (pygame.K_UP, pygame.K_LEFT):
+                    selected_upgrade_index = (
+                        selected_upgrade_index - 1
+                    ) % len(UPGRADE_CATALOG)
+                elif event.key == pygame.K_SPACE:
+                    purchase_upgrade()
+
+        if (
+            running
+            and app_state == "playing"
+            and active_dialogue is None
+        ):
+            keys = pygame.key.get_pressed()
+            action = "digging" if keys[pygame.K_SPACE] else "searching"
+            detector_active = not keys[pygame.K_SPACE]
+            previous_player_position = player.position.copy()
+            player.update(
+                keys,
+                delta_time,
+                world.bounds,
+                world.solid_rects,
+                action,
+            )
+            player_moving = player.position != previous_player_position
+            camera.follow(player.rect, delta_time, world.bounds)
+            for location in HIDDEN_LOCATIONS:
+                if (
+                    story_journal.is_location_unlocked(location.id)
+                    and player.collision_rect.colliderect(
+                        world.location_discovery_rect(location.id)
+                    )
+                    and story_journal.discover_location(
+                        location.id,
+                        session.days_survived + 1,
+                    )
+                ):
+                    story_notification_queue.append(location.notification)
+                    add_story_artifacts(location.reward_artifacts)
+            if keys[pygame.K_SPACE] and not dig_attempted:
+                backpack_capacity = int(
+                    progression.current_upgrade("backpack").value
+                )
+                nearest_treasure = treasures.nearest_treasure(
+                    player.collision_rect.center
+                )
+                can_dig_permanent_artifact = (
+                    nearest_treasure is not None
+                    and nearest_treasure.definition.story_artifact
+                    and pygame.Vector2(
+                        player.collision_rect.center
+                    ).distance_to(nearest_treasure.position)
+                    <= settings.DIG_RANGE
+                )
+                if (
+                    len(progression.carried_treasures) >= backpack_capacity
+                    and not can_dig_permanent_artifact
+                ):
+                    message = (
+                        "Backpack full! Visit the Treasure Exchange "
+                        "to sell items."
+                    )
+                    message_color = settings.CONDITION_COLORS["Unusable"]
+                    message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                    dig_attempted = True
+                else:
+                    dig_progress += delta_time
+                    dig_time = progression.current_upgrade("shovel").value
+                    if dig_progress >= dig_time:
+                        collected_treasure = treasures.dig(
+                            player.collision_rect.center
+                        )
+                        if collected_treasure is not None:
+                            audio.play_discovery()
+                            definition = collected_treasure.definition
+                            session.record_treasure(collected_treasure)
+                            if definition.story_artifact:
+                                was_passage_unlocked = (
+                                    story_journal.is_location_unlocked(
+                                        "sealed_passage"
+                                    )
+                                )
+                                if story_journal.discover_special_artifact(
+                                    definition.index,
+                                    session.days_survived + 1,
+                                ):
+                                    previous_indexes = (
+                                        collection.discovered_indexes
+                                    )
+                                    collection.record(collected_treasure)
+                                    new_indexes = (
+                                        collection.discovered_indexes
+                                        - previous_indexes
+                                    )
+                                    session.record_discoveries(
+                                        item
+                                        for item in TREASURE_CATALOG
+                                        if item.index in new_indexes
+                                    )
+                                    story_notification_queue.append(
+                                        definition.discovery_notification
+                                    )
+                                    story_journal.refresh_location_unlocks()
+                                    synchronize_location_access()
+                                    if (
+                                        definition.index
+                                        == EXPEDITION_KEY_INDEX
+                                        and not was_passage_unlocked
+                                        and story_journal.is_location_unlocked(
+                                            "sealed_passage"
+                                        )
+                                    ):
+                                        story_notification_queue.append(
+                                            "The Expedition Key unlocks the "
+                                            "Sealed Passage."
+                                        )
+                                    message = (
+                                        f"{definition.name} added to your "
+                                        "permanent Collection."
+                                    )
+                                else:
+                                    message = (
+                                        f"{definition.name} is already "
+                                        "recorded."
+                                    )
+                                message_color = settings.RARITY_COLORS[
+                                    definition.rarity
+                                ]
+                            else:
+                                packed_treasure = progression.add_to_backpack(
+                                    collected_treasure
+                                )
+                                story_discoveries = (
+                                    story_journal.observe_treasure(
+                                        definition.index,
+                                        session.days_survived + 1,
+                                    )
+                                )
+                                story_notification_queue.extend(
+                                    discovery.clue.notification
+                                    for discovery in story_discoveries
+                                )
+                                story_journal.refresh_location_unlocks()
+                                synchronize_location_access()
+                                previous_indexes = (
+                                    collection.discovered_indexes
+                                )
+                                watch_was_unlocked = (
+                                    collection.time_display_unlocked
+                                )
+                                collection.record(packed_treasure)
+                                new_indexes = (
+                                    collection.discovered_indexes
+                                    - previous_indexes
+                                )
+                                new_entries = [
+                                    item
+                                    for item in TREASURE_CATALOG
+                                    if item.index in new_indexes
+                                ]
+                                session.record_discoveries(new_entries)
+                                if (
+                                    definition.index == WATCH_TREASURE_INDEX
+                                    and not watch_was_unlocked
+                                ):
+                                    message = (
+                                        "You found a Watch! "
+                                        "Time display unlocked!"
+                                    )
+                                else:
+                                    message = (
+                                        f"Packed {definition.name} "
+                                        f"({definition.rarity}, "
+                                        f"{packed_treasure.condition}) - worth "
+                                        f"{packed_treasure.coin_value} coins."
+                                    )
+                                message_color = settings.RARITY_COLORS[
+                                    definition.rarity
+                                ]
+                        else:
+                            message = "No treasure close enough to dig."
+                            message_color = settings.HUD_TEXT_COLOR
+                        message_timer = (
+                            settings.TREASURE_FOUND_MESSAGE_DURATION
+                        )
+                        dig_progress = 0
+                        dig_attempted = True
+            elif not keys[pygame.K_SPACE]:
+                dig_progress = 0
+                dig_attempted = False
+            digging_active = keys[pygame.K_SPACE] and dig_progress > 0
+            if app_state == "playing":
+                previous_snake_state = sand_snake.state
+                snake_was_attacking = sand_snake.attack_active
+                sand_snake_caught = sand_snake.update(
+                    delta_time,
+                    day_night.is_night,
+                    player.collision_rect,
+                    session.days_survived,
+                    safe_areas=(
+                        world.marketplace_safe_area,
+                        house.monster_safe_area,
+                    ),
+                )
+                if sand_snake.attack_active and not snake_was_attacking:
+                    player.react_to_hit(sand_snake.collision_rect.center)
+                sand_snake_moving = sand_snake.moving
+                sand_snake_warning = sand_snake.alert
+                sand_snake_position = sand_snake.collision_rect.center
+                shadow_monster_position = night_monster.rect.center
+                player_world_position = player.collision_rect.center
+                if (
+                    sand_snake.state == "emerging"
+                    and previous_snake_state != "emerging"
+                ):
+                    audio.play_snake_emergence(
+                        player_world_position,
+                        sand_snake_position,
+                    )
+                shadow_was_attacking = night_monster.attack_active
+                shadow_monster_caught = night_monster.update(
+                    delta_time,
+                    day_night.is_night,
+                    player.collision_rect,
+                    session.days_survived,
+                    bonfire_system.active_protected_areas,
+                    safe_areas=(
+                        world.marketplace_safe_area,
+                        house.monster_safe_area,
+                    ),
+                )
+                if night_monster.attack_active and not shadow_was_attacking:
+                    player.react_to_hit(night_monster.rect.center)
+                if sand_snake_caught or shadow_monster_caught:
+                    begin_defeat_animation(
+                        sand_snake if sand_snake_caught else night_monster
+                    )
+                    dig_progress = 0
+                    dig_attempted = False
+                    message = ""
+        elif app_state == "house":
+            keys = pygame.key.get_pressed()
+            previous_player_position = player.position.copy()
+            player.update(
+                keys,
+                delta_time,
+                house.INTERIOR_BOUNDS,
+                house.interior_solids,
+                "idle",
+            )
+            player_moving = player.position != previous_player_position
+        elif app_state == "sleep_transition":
+            sleep_transition_elapsed += delta_time
+            if (
+                sleep_transition_phase == "out"
+                and sleep_transition_elapsed >= SLEEP_FADE_SECONDS
+            ):
+                if day_night.advance_until_morning():
+                    house_progress.record_sleep(day_night.total_game_seconds)
+                    record_dawn_progress(
+                        day_night.dawns_crossed_last_advance
+                    )
+                sleep_transition_phase = "in"
+                sleep_transition_elapsed = 0.0
+            elif (
+                sleep_transition_phase == "in"
+                and sleep_transition_elapsed >= SLEEP_FADE_SECONDS
+            ):
+                app_state = "house"
+                sleep_transition_phase = None
+                sleep_transition_elapsed = 0.0
+        elif app_state == "defeat_animation":
+            player.update_hit_reaction(delta_time)
+            defeating_monster.advance_eating_animation(delta_time)
+            defeat_animation_timer -= delta_time
+            if defeat_animation_timer <= 0:
+                session.finish_by_monster()
+                night_monster.dismiss()
+                sand_snake.dismiss()
+                bonfire_system.reset()
+                player = Player()
+                camera.initialized = False
+                camera.follow(player.rect, 0, world.bounds)
+                app_state = "results"
+                selected_results_index = 0
+        elif app_state != "playing":
+            dig_progress = 0
+            dig_attempted = False
+
+        if world.marketplace_phase != day_night.phase:
+            world.set_marketplace_phase(day_night.phase)
+        shopkeepers.update(delta_time, day_night.phase)
+        story_npcs.update(delta_time)
+
+        nearest_distance = None
+        watch_distance = None
+        if player is not None and treasures is not None:
+            nearest_distance = treasures.nearest_distance(
+                player.collision_rect.center
+            )
+            watch_distance = treasures.watch_distance(
+                player.collision_rect.center
+            )
+        detection_range = progression.current_upgrade("detector").value
+        audio.update(
+            delta_time,
+            detector_active and app_state == "playing",
+            nearest_distance,
+            detection_range,
+            digging_active and app_state == "playing",
+            nighttime=app_state == "playing" and day_night.is_night,
+            monster_alert=app_state == "playing" and night_monster.alert,
+            monster_moving=app_state == "playing" and night_monster.moving,
+            player_moving=app_state == "playing" and player_moving,
+            monster_position=shadow_monster_position,
+            player_position=player_world_position,
+            snake_warning=(
+                app_state == "playing" and sand_snake_warning
+            ),
+            snake_moving=(
+                app_state == "playing" and sand_snake_moving
+            ),
+            snake_position=sand_snake_position,
+            watch_nearby=(
+                detector_active
+                and watch_distance is not None
+                and watch_distance <= detection_range
+            ),
+            environment_zone=mystery_environment_zone(),
+        )
+
+        if app_state in ("playing", "house"):
+            message_timer = max(0, message_timer - delta_time)
+            if message_timer == 0:
+                message = ""
+            story_notification_timer = max(
+                0,
+                story_notification_timer - delta_time,
+            )
+            if story_notification_timer == 0:
+                story_notification = (
+                    story_notification_queue.pop(0)
+                    if story_notification_queue
+                    else ""
+                )
+                if story_notification:
+                    story_notification_timer = 4.0
+
+        pressed_position = mouse_down_position
+        if (
+            pressed_position is None
+            and pygame.time.get_ticks() < click_feedback_until
+        ):
+            pressed_position = click_feedback_position
+
+        world.draw_ground(screen, camera, elapsed)
+        if app_state == "playing":
+            bonfire_system.draw_resources(screen, camera, elapsed)
+        if house.inside and player is not None:
+            house.draw_interior(screen, day_night.phase)
+            player.draw(screen, wardrobe.equipped)
+            if app_state == "house":
+                if message and message_timer > 0:
+                    prompt = message
+                elif house.near_bed(player.collision_rect):
+                    prompt = (
+                        "E: Sleep in bed"
+                        if day_night.is_night
+                        else "You can sleep here after nightfall."
+                    )
+                elif house.near_exit(player.collision_rect):
+                    prompt = "E: Exit the cottage"
+                else:
+                    prompt = "WASD / Arrows: Move  |  E: Use the bed or door"
+                draw_house_prompt(screen, font, prompt)
+        elif player is not None:
+            sand_snake.draw_trail(screen, camera)
+            active_world_actors = (
+                shopkeepers.visible_actors
+                + story_npcs.visible_actors(
+                    story_journal.unlocked_location_ids
+                )
+                + world_actors
+                + (
+                    ((night_monster,) if night_monster.visible else ())
+                    + ((sand_snake,) if sand_snake.visible else ())
+                    + bonfire_system.actors
+                )
+            )
+            world.draw_objects(
+                screen,
+                camera,
+                elapsed,
+                player.rect,
+                foreground=False,
+                extra_objects=active_world_actors,
+            )
+            player.draw(
+                screen,
+                wardrobe.equipped,
+                camera.apply(player.rect),
+            )
+            world.draw_objects(
+                screen,
+                camera,
+                elapsed,
+                player.rect,
+                foreground=True,
+                extra_objects=active_world_actors,
+            )
+            if app_state == "playing":
+                bonfire_system.draw_preview(
+                    screen,
+                    camera,
+                    bonfire_placement_position(),
+                )
+            effects.draw(screen, camera, particles_enabled)
+            bonfire_system.draw_glows(screen, camera)
+            if detector_active and treasures is not None:
+                draw_proximity_indicator(
+                    screen,
+                    camera,
+                    player.collision_rect.midbottom,
+                    nearest_distance,
+                    detection_range,
+                    elapsed,
+                )
+            day_night.draw_lighting(
+                screen,
+                camera,
+                player.collision_rect,
+                player.animation.pose.direction,
+                tuple(
+                    location.counter_rect.center
+                    for location in world.market_locations
+                )
+                + (house.exterior_lamp_position,),
+                tuple(
+                    creature.rect.center
+                    for creature in (night_monster, sand_snake)
+                    if creature.visible
+                    and pygame.Vector2(
+                        player.collision_rect.center
+                    ).distance_to(creature.rect.center)
+                    <= 650
+                ),
+                bonfire_lights=bonfire_system.active_light_positions,
+            )
+            house.draw_exterior_glow(
+                screen,
+                camera,
+                day_night.phase != "day",
+            )
+            if day_night.is_night:
+                effects.draw_night_fireflies(screen, camera)
+            world.draw_marketplace_lanterns(screen, camera)
+            night_monster.draw_warning(screen, small_font)
+            sand_snake.draw_warning(screen, small_font)
+            if collision_debug:
+                draw_collision_debug(
+                    screen,
+                    camera,
+                    world,
+                    player,
+                    treasures,
+                    detection_range,
+                )
+            backpack_capacity = int(
+                progression.current_upgrade("backpack").value
+            )
+            shovel_dig_time = progression.current_upgrade("shovel").value
+            compass_target = (
+                world.nearest_point_of_interest(
+                    player.collision_rect.center,
+                    story_journal.discovered_location_ids,
+                    story_journal.discovered_location_clue_ids,
+                )
+                if story_journal.has_found_artifact(
+                    ANCIENT_COMPASS_INDEX
+                )
+                else None
+            )
+            compass_bearing = (
+                pygame.Vector2(compass_target)
+                - pygame.Vector2(player.collision_rect.center)
+                if compass_target is not None
+                else None
+            )
+            draw_game_hud(
+                screen,
+                font,
+                message,
+                progression.coins,
+                collection.total_collected,
+                collection.discovered_count,
+                len(TREASURE_CATALOG),
+                len(progression.carried_treasures),
+                backpack_capacity,
+                dig_progress / shovel_dig_time,
+                message_color,
+                nearby_market_location(),
+                nearby_shopkeeper(),
+                session.days_survived,
+                bonfire_system.driftwood,
+                bonfire_system.nearby_bonfire(player.collision_rect),
+                marketplace_phase=day_night.phase,
+                marketplace_dialogue=shopkeepers.transition_dialogue,
+                time_label=(
+                    day_night.time_label
+                    if collection.time_display_unlocked
+                    else None
+                ),
+                story_notification=story_notification,
+                nearby_location_clue=world.nearby_location_clue(
+                    player.collision_rect,
+                    story_journal.discovered_location_ids,
+                    story_journal.discovered_location_clue_ids,
+                ),
+                nearby_historical_record=(
+                    world.nearby_historical_record(player.collision_rect)
+                    if active_dialogue is None
+                    else None
+                ),
+                nearby_story_npc=(
+                    nearby_story_npc()
+                    if active_dialogue is None
+                    else None
+                ),
+                nearby_house=house.near_entrance(
+                    player.collision_rect
+                ),
+                compass_bearing=compass_bearing,
+            )
+            if active_dialogue is not None:
+                draw_dialogue_box(
+                    screen,
+                    font,
+                    small_font,
+                    active_dialogue,
+                )
+        else:
+            world.draw_objects(
+                screen,
+                camera,
+                elapsed,
+                extra_objects=(
+                    shopkeepers.visible_actors
+                    + story_npcs.visible_actors(
+                        story_journal.unlocked_location_ids
+                    )
+                    + world_actors
+                ),
+            )
+            effects.draw(screen, camera, particles_enabled)
+            draw_main_menu(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_menu_index,
+                progression.coins,
+                collection.discovered_count,
+                len(TREASURE_CATALOG),
+                mouse_position,
+                pressed_position,
+            )
+
+        if app_state == "new_game_confirmation":
+            draw_new_game_confirmation(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_new_game_confirmation_index,
+                mouse_position,
+                pressed_position,
+            )
+
+        if app_state == "sleep_confirmation":
+            house.draw_sleep_confirmation(
+                screen,
+                font,
+                small_font,
+                selected_sleep_option_index,
+                mouse_position,
+                pressed_position,
+            )
+
+        if app_state == "collection":
+            draw_collection_index(
+                screen,
+                font,
+                small_font,
+                title_font,
+                collection,
+                selected_item_index,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "story":
+            draw_story_journal(
+                screen,
+                font,
+                small_font,
+                title_font,
+                story_journal,
+                mouse_position,
+                pressed_position,
+                selected_story_journal_tab,
+            )
+        elif app_state == "exchange":
+            draw_treasure_exchange(
+                screen,
+                font,
+                small_font,
+                title_font,
+                progression,
+                progression.inventory_stacks,
+                shop_message,
+                shop_message_color,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "shop":
+            draw_shop(
+                screen,
+                font,
+                small_font,
+                title_font,
+                progression,
+                progression.carried_treasures,
+                selected_upgrade_index,
+                shop_message,
+                shop_message_color,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "wardrobe":
+            draw_customization(
+                screen,
+                font,
+                small_font,
+                title_font,
+                wardrobe,
+                progression.coins,
+                selected_cosmetic_category_index,
+                selected_cosmetic_item_index,
+                customization_message,
+                customization_message_color,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "paused":
+            draw_pause_menu(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_pause_index,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "results":
+            draw_results_screen(
+                screen,
+                font,
+                small_font,
+                title_font,
+                session,
+                selected_results_index,
+                mouse_position,
+                pressed_position,
+            )
+        elif app_state == "settings":
+            draw_settings_menu(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_settings_index,
+                particles_enabled,
+                mouse_position,
+                pressed_position,
+                master_volume=preferences.master_volume,
+                sfx_volume=preferences.sfx_volume,
+                ambient_volume=preferences.ambient_volume,
+                monster_volume=preferences.monster_volume,
+                muted=preferences.muted,
+            )
+        if app_state == "sleep_transition":
+            progress = min(
+                1.0,
+                sleep_transition_elapsed / SLEEP_FADE_SECONDS,
+            )
+            alpha = (
+                round(255 * progress)
+                if sleep_transition_phase == "out"
+                else round(255 * (1 - progress))
+            )
+            sleep_fade_surface.fill((0, 0, 0, alpha))
+            screen.blit(sleep_fade_surface, (0, 0))
+        draw_beach_cursor(
+            screen,
+            pygame.mouse.get_pos(),
+            elapsed,
+            mouse_down_position is not None,
+        )
+        pygame.display.flip()
+
+    house_progress.save_time(day_night.total_game_seconds)
+    pygame.mouse.set_visible(True)
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    run()

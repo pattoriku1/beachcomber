@@ -1,0 +1,366 @@
+"""Run-local driftwood gathering, bonfire placement, fuel, and protection."""
+
+import math
+
+import pygame
+
+from game import settings
+
+
+class Bonfire:
+    """A refuelable fire that lights and protects a small outdoor area."""
+
+    SIZE = (52, 48)
+    PROTECTION_RADIUS = 190
+    INITIAL_FUEL_SECONDS = 180.0
+    MAX_FUEL_SECONDS = 360.0
+    REFUEL_SECONDS = settings.BONFIRE_REFUEL_SECONDS
+    LOW_FUEL_SECONDS = 30.0
+    _glow_cache = {}
+
+    def __init__(self, position):
+        self.position = pygame.Vector2(position)
+        self.rect = pygame.Rect(0, 0, *self.SIZE)
+        self.rect.center = (round(self.position.x), round(self.position.y))
+        self.fuel_seconds = self.INITIAL_FUEL_SECONDS
+        self.elapsed = 0.0
+        self.burning = True
+
+    @property
+    def fuel_ratio(self):
+        return self.fuel_seconds / self.MAX_FUEL_SECONDS
+
+    @property
+    def fuel_low(self):
+        return self.burning and self.fuel_seconds <= self.LOW_FUEL_SECONDS
+
+    def update(self, delta_time):
+        if delta_time < 0:
+            raise ValueError("Elapsed time cannot be negative.")
+        self.elapsed += delta_time
+        if self.burning:
+            self.fuel_seconds = max(0.0, self.fuel_seconds - delta_time)
+            if self.fuel_seconds == 0:
+                self.burning = False
+
+    def refuel(self):
+        self.fuel_seconds = min(
+            self.MAX_FUEL_SECONDS,
+            self.fuel_seconds + self.REFUEL_SECONDS,
+        )
+        self.burning = self.fuel_seconds > 0
+
+    def draw(self, screen, camera):
+        sprite = pygame.Surface(self.SIZE, pygame.SRCALPHA)
+        pygame.draw.ellipse(sprite, (47, 35, 29, 100), (5, 33, 42, 11))
+        if self.burning:
+            flicker = math.sin(self.elapsed * 11) * 2
+            pygame.draw.line(sprite, (101, 65, 39), (10, 34), (40, 30), 7)
+            pygame.draw.line(sprite, (137, 83, 44), (12, 30), (39, 36), 6)
+            pygame.draw.polygon(
+                sprite,
+                (231, 91, 39, 235),
+                (
+                    (19, 34),
+                    (17, round(24 + flicker)),
+                    (25, 10),
+                    (31, round(24 - flicker)),
+                    (34, 34),
+                ),
+            )
+            pygame.draw.polygon(
+                sprite,
+                (255, 190, 75, 245),
+                ((22, 33), (23, 23), (28, 16), (31, 26), (30, 34)),
+            )
+            pygame.draw.ellipse(sprite, (255, 225, 141, 215), (25, 24, 5, 9))
+        else:
+            pygame.draw.line(sprite, (82, 72, 62), (10, 34), (40, 30), 7)
+            pygame.draw.line(sprite, (106, 88, 69), (12, 30), (39, 36), 6)
+            pygame.draw.circle(sprite, (110, 97, 82), (27, 24), 5)
+
+        target_rect = camera.apply(self.rect)
+        if target_rect.size != sprite.get_size():
+            sprite = pygame.transform.scale(sprite, target_rect.size)
+        screen.blit(sprite, target_rect)
+
+    @classmethod
+    def _glow_surface(cls, radius):
+        cached = cls._glow_cache.get(radius)
+        if cached is not None:
+            return cached
+        surface = pygame.Surface((radius * 2 + 1, radius * 2 + 1), pygame.SRCALPHA)
+        center = (radius, radius)
+        for scale, alpha in ((1.0, 5), (0.72, 8), (0.44, 13), (0.2, 20)):
+            pygame.draw.circle(
+                surface,
+                (255, 157, 69, alpha),
+                center,
+                max(1, round(radius * scale)),
+            )
+        if len(cls._glow_cache) >= 8:
+            cls._glow_cache.clear()
+        cls._glow_cache[radius] = surface
+        return surface
+
+    def draw_glow(self, screen, camera):
+        if not self.burning:
+            return
+        radius = max(1, round(self.PROTECTION_RADIUS * camera.zoom))
+        glow = self._glow_surface(radius)
+        center = (
+            round((self.position.x - camera.offset.x) * camera.zoom),
+            round((self.position.y - camera.offset.y) * camera.zoom),
+        )
+        screen.blit(glow, (center[0] - radius, center[1] - radius))
+
+
+class BonfireSystem:
+    """Manage temporary driftwood resources and placed fires for one run."""
+
+    BUILD_COST = settings.BONFIRE_BUILD_DRIFTWOOD
+    INTERACTION_DISTANCE = 96
+    MAX_BONFIRES = 4
+    RESOURCE_RANGE = 42
+
+    def __init__(self, world):
+        self.world = world
+        self.resource_rects = tuple(
+            item.rect.copy()
+            for item in world.objects
+            if item.kind == "driftwood"
+        )
+        self.bonfires = []
+        self.driftwood = 0
+        self.collected_resources = set()
+        self.placement_mode = False
+
+    @property
+    def actors(self):
+        return tuple(self.bonfires)
+
+    @property
+    def active_protected_areas(self):
+        return tuple(
+            (fire.position, fire.PROTECTION_RADIUS)
+            for fire in self.bonfires
+            if fire.burning
+        )
+
+    @property
+    def active_light_positions(self):
+        return tuple(
+            fire.position
+            for fire in self.bonfires
+            if fire.burning
+        )
+
+    def update(self, delta_time):
+        for fire in self.bonfires:
+            fire.update(delta_time)
+
+    def reset(self):
+        self.bonfires.clear()
+        self.driftwood = 0
+        self.collected_resources.clear()
+        self.placement_mode = False
+
+    def _nearest_bonfire(self, player_rect):
+        nearby = (
+            fire
+            for fire in self.bonfires
+            if player_rect.colliderect(
+                fire.rect.inflate(
+                    self.INTERACTION_DISTANCE * 2,
+                    self.INTERACTION_DISTANCE * 2,
+                )
+            )
+        )
+        return min(
+            nearby,
+            key=lambda fire: pygame.Vector2(player_rect.center).distance_to(
+                fire.position
+            ),
+            default=None,
+        )
+
+    def nearby_bonfire(self, player_rect):
+        fire = self._nearest_bonfire(player_rect)
+        if fire is None:
+            return None
+        if (
+            pygame.Vector2(player_rect.center).distance_to(fire.position)
+            > self.INTERACTION_DISTANCE
+        ):
+            return None
+        return fire
+
+    def _nearest_resource_index(self, player_rect):
+        search_rect = player_rect.inflate(self.RESOURCE_RANGE * 2, self.RESOURCE_RANGE * 2)
+        candidates = (
+            (index, rect)
+            for index, rect in enumerate(self.resource_rects)
+            if index not in self.collected_resources and search_rect.colliderect(rect)
+        )
+        nearest = min(
+            candidates,
+            key=lambda entry: pygame.Vector2(player_rect.center).distance_to(
+                entry[1].center
+            ),
+            default=None,
+        )
+        if nearest is None:
+            return None
+        index, rect = nearest
+        if (
+            pygame.Vector2(player_rect.center).distance_to(rect.center)
+            > self.RESOURCE_RANGE
+        ):
+            return None
+        return index
+
+    def interact(self, player_rect):
+        """Gather nearby driftwood or use it to refuel the closest bonfire."""
+        fire = self.nearby_bonfire(player_rect)
+        if fire is not None:
+            if self.driftwood == 0:
+                return "Gather driftwood to refuel or relight this bonfire."
+            if fire.burning and fire.fuel_seconds >= fire.MAX_FUEL_SECONDS:
+                return "This bonfire is already fully fueled."
+            self.driftwood -= 1
+            fire.refuel()
+            return "Added driftwood to the bonfire."
+
+        resource_index = self._nearest_resource_index(player_rect)
+        if resource_index is None:
+            return None
+        self.collected_resources.add(resource_index)
+        self.driftwood += 1
+        return f"Collected driftwood ({self.driftwood})."
+
+    def begin_placement(self):
+        if self.driftwood < self.BUILD_COST:
+            return False
+        if len(self.bonfires) >= self.MAX_BONFIRES:
+            return False
+        self.placement_mode = True
+        return True
+
+    def cancel_placement(self):
+        self.placement_mode = False
+
+    def can_place(self, position):
+        fire_rect = pygame.Rect(0, 0, *Bonfire.SIZE)
+        fire_rect.center = (round(position[0]), round(position[1]))
+        if not self.world.bounds.contains(fire_rect):
+            return False
+
+        x, y = position
+        beach = (
+            settings.BEACH_OBJECT_MIN_Y <= y <= settings.BEACH_ZONE_BOTTOM
+            and y
+            >= self.world.shoreline.coastline_y(x)
+            + settings.OCEAN_WAVE_RUNUP
+            + 12
+        )
+        grass = y >= self.world.grass_field.top_y(x) + 8
+        river_distance = abs(y - self.world.river.center_y(x))
+        riverbank = (
+            self.world.river.HALF_WIDTH
+            < river_distance
+            <= self.world.river.HALF_WIDTH + self.world.river.BANK_WIDTH
+        )
+        if not (beach or grass or riverbank):
+            return False
+        if any(fire_rect.colliderect(rect) for rect in self.world.solid_rects):
+            return False
+        if fire_rect.colliderect(self.world.river.bridge_rect):
+            return False
+        if any(
+            fire_rect.colliderect(location.rect)
+            for location in self.world.market_locations
+        ):
+            return False
+        spacing = Bonfire.SIZE[0] + 36
+        if any(
+            pygame.Vector2(position).distance_to(fire.position) < spacing
+            for fire in self.bonfires
+        ):
+            return False
+        return True
+
+    def place(self, position):
+        if not self.placement_mode or self.driftwood < self.BUILD_COST:
+            return False
+        if len(self.bonfires) >= self.MAX_BONFIRES or not self.can_place(position):
+            return False
+        self.driftwood -= self.BUILD_COST
+        self.bonfires.append(Bonfire(position))
+        self.placement_mode = False
+        return True
+
+    def draw_resources(self, screen, camera, elapsed):
+        pulse = round((math.sin(elapsed * 3.4) + 1) * 2)
+        for index, rect in enumerate(self.resource_rects):
+            if index in self.collected_resources:
+                continue
+            point = (
+                round((rect.centerx - camera.offset.x) * camera.zoom),
+                round((rect.centery - camera.offset.y) * camera.zoom),
+            )
+            pygame.draw.circle(screen, (255, 222, 147), point, max(2, round(5 * camera.zoom)))
+            pygame.draw.circle(
+                screen,
+                (126, 91, 56),
+                (point[0], point[1] + max(3, round(5 * camera.zoom))),
+                max(2, round((3 + pulse / 3) * camera.zoom)),
+            )
+
+    def draw_preview(self, screen, camera, position):
+        if not self.placement_mode:
+            return
+        center = (
+            round((position[0] - camera.offset.x) * camera.zoom),
+            round((position[1] - camera.offset.y) * camera.zoom),
+        )
+        radius = max(1, round(Bonfire.PROTECTION_RADIUS * camera.zoom))
+        valid = self.can_place(position)
+        color = (87, 190, 113) if valid else (207, 89, 73)
+        pygame.draw.circle(screen, color, center, radius, max(1, round(2 * camera.zoom)))
+        preview_rect = camera.apply(
+            pygame.Rect(
+                round(position[0] - Bonfire.SIZE[0] / 2),
+                round(position[1] - Bonfire.SIZE[1] / 2),
+                *Bonfire.SIZE,
+            )
+        )
+        pygame.draw.rect(screen, color, preview_rect, 2)
+        if valid:
+            pygame.draw.line(
+                screen,
+                (126, 91, 56),
+                (preview_rect.left + 8, preview_rect.bottom - 5),
+                (preview_rect.right - 8, preview_rect.bottom - 10),
+                max(2, round(5 * camera.zoom)),
+            )
+            pygame.draw.polygon(
+                screen,
+                (242, 133, 52),
+                (
+                    (preview_rect.centerx, preview_rect.top + 6),
+                    (preview_rect.centerx - 7, preview_rect.bottom - 9),
+                    (preview_rect.centerx + 8, preview_rect.bottom - 9),
+                ),
+            )
+        else:
+            pygame.draw.line(
+                screen,
+                color,
+                preview_rect.topleft,
+                preview_rect.bottomright,
+                max(2, round(3 * camera.zoom)),
+            )
+
+    def draw_glows(self, screen, camera):
+        for fire in self.bonfires:
+            fire.draw_glow(screen, camera)

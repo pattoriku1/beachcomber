@@ -1,0 +1,1848 @@
+"""Generated beach scenery, ground drawing, and solid world objects."""
+
+import math
+import random
+from dataclasses import dataclass
+
+import pygame
+
+from game import settings
+from game.grass_field import GrassField
+from game.house import PlayerHouse
+from game.locations import (
+    HIDDEN_LOCATIONS,
+    HIDDEN_LOCATIONS_BY_ID,
+    STARTING_STORY_ARTIFACTS,
+)
+from game.narrative import HISTORICAL_RECORDS, HISTORICAL_RECORDS_BY_ID
+from game.river import Riverbank
+from game.shoreline import OceanShoreline
+
+
+COMPASS_POINT_OF_INTEREST_RANGE = 520
+
+
+@dataclass(frozen=True)
+class WorldObject:
+    kind: str
+    rect: pygame.Rect
+    solid_rect: pygame.Rect
+    location_id: str = None
+    record_id: str = None
+
+
+@dataclass(frozen=True)
+class MarketLocation:
+    key: str
+    name: str
+    sign: str
+    rect: pygame.Rect
+    solid_rect: pygame.Rect
+    counter_rect: pygame.Rect
+
+    @property
+    def interaction_rect(self):
+        padding = settings.SHOP_INTERACTION_DISTANCE
+        return self.counter_rect.inflate(padding * 2, padding * 2)
+
+
+class BeachWorld:
+    """A larger beach with reusable, asset-free environmental objects."""
+
+    MARKET_STALLS = {
+        "exchange": ((220, 159, 92), (70, 131, 135)),
+        "supply": ((91, 157, 127), (226, 190, 110)),
+        "boutique": ((216, 119, 124), (243, 198, 149)),
+    }
+
+    OBJECT_SIZES = {
+        "palm": (70, 94, (28, 62, 14, 30)),
+        "rock": (38, 28, (4, 8, 30, 18)),
+        "umbrella": (60, 54, (24, 36, 12, 14)),
+        "chair": (46, 42, (6, 18, 34, 20)),
+        "driftwood": (62, 24, (5, 7, 52, 12)),
+        "hut": (112, 90, (14, 35, 84, 48)),
+        "plant": (42, 40, (14, 27, 14, 10)),
+        "fence": (114, 36, (3, 3, 108, 30)),
+        "sign": (52, 56, (21, 35, 10, 12)),
+    }
+
+    def __init__(self, starting_player_rect):
+        self.bounds = pygame.Rect(
+            0,
+            0,
+            settings.WORLD_WIDTH,
+            settings.WORLD_HEIGHT,
+        )
+        self.market_locations = self._create_market_locations()
+        first_market = self.market_locations[0].rect
+        last_market = self.market_locations[-1].rect
+        self.marketplace_safe_area = pygame.Rect(
+            first_market.left - 80,
+            first_market.top - 70,
+            last_market.right - first_market.left + 160,
+            first_market.height + 160,
+        )
+        self.marketplace_phase = "day"
+        self._market_signs = {
+            location.key: location.sign
+            for location in self.market_locations
+        }
+        self.sign_font = pygame.font.Font(None, 18)
+        self._lantern_glow = self._create_lantern_glow()
+        self.shoreline = OceanShoreline(self.bounds)
+        self.river = Riverbank(self.bounds)
+        self.player_house = PlayerHouse()
+        self.hidden_locations = HIDDEN_LOCATIONS_BY_ID
+        location_areas = tuple(
+            pygame.Rect(*location.bounds)
+            for location in HIDDEN_LOCATIONS
+        )
+        self.grass_field = GrassField(
+            self.bounds,
+            self.river,
+            self.shoreline,
+            reserved_areas=(
+                location_areas
+                + (self.player_house.EXTERIOR_RECT.inflate(90, 90),)
+            ),
+        )
+        self._unlocked_location_ids = frozenset()
+        self.objects = self._create_objects(starting_player_rect)
+        self.objects.extend(self.grass_field.objects)
+        self._environment_solid_rects = tuple(
+            item.solid_rect
+            for item in self.objects
+            if getattr(item, "location_id", None) is None
+            and item.solid_rect.width > 0
+            and item.solid_rect.height > 0
+        )
+        self._rebuild_collision()
+        randomizer = random.Random(29)
+
+        def random_beach_point(inset=30):
+            x = randomizer.randrange(30, settings.WORLD_WIDTH - 30)
+            min_y = max(
+                settings.BEACH_OBJECT_MIN_Y,
+                round(self.shoreline.coastline_y(x))
+                + settings.OCEAN_WAVE_RUNUP
+                + inset,
+            )
+            y = randomizer.randrange(min_y, settings.BEACH_ZONE_BOTTOM)
+            return x, y
+
+        self.sand_marks = []
+        for _ in range(420):
+            x, y = random_beach_point()
+            self.sand_marks.append(
+                (x, y, randomizer.choice((2, 3, 4)))
+            )
+        self.sand_details = []
+        for _ in range(150):
+            x, y = random_beach_point()
+            self.sand_details.append(
+                (
+                    randomizer.choice(("shell", "stone")),
+                    x,
+                    y,
+                    randomizer.choice((3, 4, 5)),
+                )
+            )
+        self.footprints = []
+        for _ in range(13):
+            x, y = random_beach_point(80)
+            direction = randomizer.choice((-1, 1))
+            self.footprints.extend(
+                (
+                    (x, y, direction),
+                    (x + 12, y + 8, -direction),
+                    (x + 24, y + 16, direction),
+                    (x + 36, y + 24, -direction),
+                )
+            )
+
+    @property
+    def solid_rects(self):
+        return self._solid_rects
+
+    @property
+    def environment_solid_rects(self):
+        return self._environment_solid_rects
+
+    @property
+    def treasure_obstacles(self):
+        return self._treasure_obstacles
+
+    @property
+    def unlocked_location_ids(self):
+        return self._unlocked_location_ids
+
+    def set_unlocked_locations(self, location_ids):
+        """Show unlocked sites and enable their prop collisions."""
+        unlocked = frozenset(location_ids)
+        unknown = unlocked - self.hidden_locations.keys()
+        if unknown:
+            raise KeyError(f"Unknown hidden locations: {sorted(unknown)!r}")
+        if unlocked == self._unlocked_location_ids:
+            return
+        self._unlocked_location_ids = unlocked
+        self._rebuild_collision()
+
+    def _rebuild_collision(self):
+        location_solids = tuple(
+            item.solid_rect
+            for item in self.objects
+            if getattr(item, "location_id", None)
+            in self._unlocked_location_ids
+            and item.solid_rect.width > 0
+            and item.solid_rect.height > 0
+        )
+        self._solid_rects = (
+            self._environment_solid_rects
+            + self.shoreline.collision_rects
+            + self.river.collision_rects
+            + location_solids
+        )
+        self._treasure_obstacles = (
+            self._solid_rects
+            + (self.player_house.EXTERIOR_RECT.inflate(18, 18),)
+            + tuple(pygame.Rect(*location.bounds) for location in HIDDEN_LOCATIONS)
+            + tuple(
+                pygame.Rect(
+                    round(spawn.position[0]) - 40,
+                    round(spawn.position[1]) - 40,
+                    80,
+                    80,
+                )
+                for spawn in STARTING_STORY_ARTIFACTS
+            )
+            + tuple(location.rect for location in self.market_locations)
+        )
+
+    def location_discovery_rect(self, location_id):
+        return pygame.Rect(
+            *self.hidden_locations[location_id].discovery_area
+        )
+
+    def nearby_location_clue(
+        self,
+        player_rect,
+        discovered_location_ids,
+        discovered_location_clue_ids=(),
+    ):
+        for location in HIDDEN_LOCATIONS:
+            if (
+                location.id not in discovered_location_ids
+                or location.id in discovered_location_clue_ids
+            ):
+                continue
+            clue_area = pygame.Rect(*location.clue_area).inflate(40, 40)
+            if player_rect.colliderect(clue_area):
+                return location
+        return None
+
+    def nearest_point_of_interest(
+        self,
+        player_position,
+        discovered_location_ids,
+        discovered_location_clue_ids=(),
+    ):
+        player_position = pygame.Vector2(player_position)
+        candidates = (
+            pygame.Vector2(
+                pygame.Rect(*location.clue_area).center
+            )
+            for location in HIDDEN_LOCATIONS
+            if location.id in discovered_location_ids
+            and location.id not in discovered_location_clue_ids
+        )
+        nearest = min(
+            candidates,
+            key=player_position.distance_squared_to,
+            default=None,
+        )
+        if (
+            nearest is None
+            or player_position.distance_to(nearest)
+            > COMPASS_POINT_OF_INTEREST_RANGE
+        ):
+            return None
+        return nearest
+
+    def nearby_historical_record(self, player_rect):
+        nearby_records = (
+            item
+            for item in self.objects
+            if getattr(item, "record_id", None) is not None
+            and item.location_id in self._unlocked_location_ids
+            and player_rect.colliderect(item.rect.inflate(64, 48))
+        )
+        item = min(
+            nearby_records,
+            key=lambda record: pygame.Vector2(
+                player_rect.center
+            ).distance_squared_to(record.rect.center),
+            default=None,
+        )
+        return (
+            HISTORICAL_RECORDS_BY_ID[item.record_id]
+            if item is not None
+            else None
+        )
+
+    def nearby_market_location(self, player_rect):
+        """Return the closest shop when the player is within counter range."""
+        nearby = [
+            (
+                player_rect.centerx - location.counter_rect.centerx,
+                player_rect.centery - location.counter_rect.centery,
+                location,
+            )
+            for location in self.market_locations
+            if player_rect.colliderect(location.interaction_rect)
+        ]
+        if not nearby:
+            return None
+
+        _, _, closest_location = min(
+            nearby,
+            key=lambda item: item[0] ** 2 + item[1] ** 2,
+        )
+        return closest_location
+
+    def is_near_market_location(self, player_rect, location):
+        """Check proximity to one particular counter for mouse interaction."""
+        return player_rect.colliderect(location.interaction_rect)
+
+    def set_marketplace_phase(self, phase):
+        if phase not in ("day", "evening", "night"):
+            raise ValueError(f"Unknown day/night phase: {phase!r}")
+        self.marketplace_phase = phase
+
+    def marketplace_sign_text(self, key):
+        if key not in self._market_signs:
+            raise KeyError(f"Unknown marketplace stall: {key!r}")
+        if self.marketplace_phase == "night":
+            return "CLOSED"
+        if self.marketplace_phase == "evening":
+            return "CLOSING"
+        return self._market_signs[key]
+
+    @staticmethod
+    def _create_lantern_glow():
+        radius = round(68 * settings.CAMERA_ZOOM_MAX)
+        glow = pygame.Surface(
+            (radius * 2 + 1, radius * 2 + 1),
+            pygame.SRCALPHA,
+        )
+        center = (radius, radius)
+        for step in range(32, 0, -1):
+            ratio = step / 32
+            strength = (1 - ratio) ** 1.5
+            pygame.draw.circle(
+                glow,
+                (
+                    255,
+                    190,
+                    104,
+                    round(26 * strength),
+                ),
+                center,
+                round(radius * ratio),
+            )
+        return glow
+
+    def draw_marketplace_lanterns(self, screen, camera):
+        if self.marketplace_phase == "day":
+            return
+        glow_radius = self._lantern_glow.get_width() // 2
+        for location in self.market_locations:
+            lantern_world_position = (
+                location.rect.right - 21,
+                location.rect.y + 15,
+            )
+            screen_position = (
+                round(
+                    (lantern_world_position[0] - camera.offset.x)
+                    * camera.zoom
+                ),
+                round(
+                    (lantern_world_position[1] - camera.offset.y)
+                    * camera.zoom
+                ),
+            )
+            screen.blit(
+                self._lantern_glow,
+                (
+                    screen_position[0] - glow_radius,
+                    screen_position[1] - glow_radius,
+                ),
+            )
+
+    def _create_market_locations(self):
+        row_width = 3 * 184 + 2 * 32
+        start_x = settings.MARKETPLACE_CENTER_X - row_width // 2
+        y = settings.MARKETPLACE_Y
+        definitions = (
+            ("exchange", "Treasure Exchange", "EXCHANGE"),
+            ("supply", "Supply Shop", "SUPPLIES"),
+            ("boutique", "Beach Boutique", "BOUTIQUE"),
+        )
+        return tuple(
+            MarketLocation(
+                key,
+                name,
+                sign,
+                pygame.Rect(start_x + index * 216, y, 184, 142),
+                pygame.Rect(start_x + index * 216 + 12, y + 52, 160, 62),
+                pygame.Rect(start_x + index * 216 + 16, y + 106, 152, 34),
+            )
+            for index, (key, name, sign) in enumerate(definitions)
+        )
+
+    def _create_objects(self, starting_player_rect):
+        randomizer = random.Random(42)
+        safe_start = starting_player_rect.inflate(250, 250)
+        objects = [
+            WorldObject(
+                location.key,
+                location.rect,
+                location.solid_rect,
+            )
+            for location in self.market_locations
+        ]
+        objects.append(
+            WorldObject(
+                "player_house",
+                self.player_house.EXTERIOR_RECT,
+                self.player_house.exterior_solid_rect,
+            )
+        )
+        objects.extend(self._create_hidden_location_objects())
+        location_areas = tuple(
+            pygame.Rect(*location.bounds).inflate(90, 90)
+            for location in HIDDEN_LOCATIONS
+        ) + (self.player_house.EXTERIOR_RECT.inflate(90, 90),)
+        market_area = pygame.Rect(
+            self.market_locations[0].rect.x - 70,
+            self.market_locations[0].rect.y - 65,
+            self.market_locations[-1].rect.right
+            - self.market_locations[0].rect.x
+            + 140,
+            300,
+        )
+        bridge = self.river.bridge_rect
+        bridge_approach = pygame.Rect(
+            bridge.left - 38,
+            starting_player_rect.bottom + 24,
+            bridge.width + 76,
+            max(0, bridge.top - starting_player_rect.bottom - 48),
+        )
+        object_counts = (
+            ("hut", 4),
+            ("palm", 12),
+            ("rock", 22),
+            ("umbrella", 10),
+            ("chair", 10),
+            ("driftwood", 14),
+            ("plant", 18),
+            ("fence", 6),
+            ("sign", 8),
+        )
+
+        for kind, count in object_counts:
+            width, height, solid_offsets = self.OBJECT_SIZES[kind]
+            for _ in range(count):
+                for _ in range(120):
+                    x = randomizer.randint(
+                        60,
+                        settings.WORLD_WIDTH - width - 60,
+                    )
+                    min_y = max(
+                        settings.BEACH_OBJECT_MIN_Y,
+                        round(self.shoreline.coastline_y(x))
+                        + settings.OCEAN_WAVE_RUNUP
+                        + 40,
+                    )
+                    max_y = settings.BEACH_ZONE_BOTTOM - height - 25
+                    if min_y >= max_y:
+                        continue
+                    y = randomizer.randint(min_y, max_y)
+                    object_rect = pygame.Rect(x, y, width, height)
+                    solid_rect = pygame.Rect(
+                        x + solid_offsets[0],
+                        y + solid_offsets[1],
+                        solid_offsets[2],
+                        solid_offsets[3],
+                    )
+                    if safe_start.colliderect(solid_rect):
+                        continue
+                    if market_area.colliderect(object_rect):
+                        continue
+                    if any(
+                        area.colliderect(object_rect)
+                        for area in location_areas
+                    ):
+                        continue
+                    if bridge_approach.colliderect(object_rect):
+                        continue
+                    if self.river.blocks_world_object(object_rect):
+                        continue
+                    if any(
+                        solid_rect.inflate(12, 12).colliderect(other.solid_rect)
+                        for other in objects
+                    ):
+                        continue
+                    objects.append(WorldObject(kind, object_rect, solid_rect))
+                    break
+
+        return sorted(objects, key=lambda item: item.rect.bottom)
+
+    @staticmethod
+    def _create_hidden_location_objects():
+        objects = []
+        for location in HIDDEN_LOCATIONS:
+            for prop in location.interior_props:
+                objects.append(
+                    WorldObject(
+                        prop.kind,
+                        pygame.Rect(*prop.rect),
+                        pygame.Rect(*prop.solid_rect),
+                        location_id=location.id,
+                    )
+                )
+        for record in HISTORICAL_RECORDS:
+            objects.append(
+                WorldObject(
+                    "historical_record",
+                    pygame.Rect(*record.rect),
+                    pygame.Rect(0, 0, 0, 0),
+                    location_id=record.location_id,
+                    record_id=record.id,
+                )
+            )
+        return objects
+
+    def draw_ground(self, screen, camera, elapsed):
+        screen.fill(settings.SAND_COLOR)
+        self.grass_field.draw_ground(screen, camera)
+
+        for x, y, radius in self.sand_marks:
+            mark = camera.apply(pygame.Rect(x, y, radius * 2, radius))
+            if mark.colliderect(screen.get_rect()):
+                color = (
+                    settings.SAND_GRAIN_COLOR
+                    if (x + y) % 4
+                    else settings.SAND_HIGHLIGHT_COLOR
+                )
+                pygame.draw.ellipse(screen, color, mark)
+                if radius >= 3:
+                    highlight = pygame.Rect(
+                        mark.x + 1,
+                        mark.y,
+                        max(1, mark.width // 2),
+                        1,
+                    )
+                    pygame.draw.line(
+                        screen,
+                        settings.SAND_HIGHLIGHT_COLOR,
+                        highlight.topleft,
+                        highlight.topright,
+                    )
+
+        for kind, x, y, size in self.sand_details:
+            detail = camera.apply(
+                pygame.Rect(x, y, size * 2, size)
+            )
+            if not detail.inflate(4, 4).colliderect(screen.get_rect()):
+                continue
+            if kind == "shell":
+                pygame.draw.ellipse(screen, (247, 232, 198), detail)
+                pygame.draw.line(
+                    screen,
+                    (216, 184, 137),
+                    detail.midleft,
+                    detail.midright,
+                    1,
+                )
+            else:
+                pygame.draw.ellipse(screen, (177, 157, 125), detail)
+                pygame.draw.ellipse(
+                    screen,
+                    (199, 180, 147),
+                    (detail.x + 1, detail.y, max(1, detail.width - 3), 2),
+                )
+
+        for x, y, direction in self.footprints:
+            footprint = camera.apply(pygame.Rect(x, y, 5, 8))
+            if not footprint.inflate(2, 2).colliderect(screen.get_rect()):
+                continue
+            footprint.x += direction
+            pygame.draw.ellipse(screen, (221, 193, 145), footprint)
+
+        breeze_rows = (
+            settings.BEACH_OBJECT_MIN_Y + 100,
+            (settings.BEACH_OBJECT_MIN_Y + settings.BEACH_ZONE_BOTTOM) // 2,
+            settings.BEACH_ZONE_BOTTOM - 100,
+        )
+        for index, y in enumerate(breeze_rows):
+            world_x = int(elapsed * 38 + index * 570) % settings.WORLD_WIDTH
+            gust = camera.apply(pygame.Rect(world_x, y, 28, 1))
+            if gust.colliderect(screen.get_rect()):
+                pygame.draw.line(
+                    screen,
+                    (242, 219, 171),
+                    gust.topleft,
+                    gust.topright,
+                    1,
+                )
+                pygame.draw.line(
+                    screen,
+                    (242, 219, 171),
+                    (gust.x + 6, gust.y + 3),
+                    (gust.right - 5, gust.y + 3),
+                    1,
+                )
+
+        self.shoreline.draw(screen, camera, elapsed)
+        self.river.draw(screen, camera, elapsed)
+
+    def draw_objects(
+        self,
+        screen,
+        camera,
+        elapsed,
+        player_rect=None,
+        foreground=False,
+        extra_objects=(),
+    ):
+        """Draw scenery and actors in a shared depth-sorted world layer."""
+        viewport = screen.get_rect()
+        drawables = []
+        for item in self.objects:
+            if item.kind in self.MARKET_STALLS:
+                drawables.extend(
+                    (
+                        (item.rect.y + 91, 0, item, "back"),
+                        (item.rect.y + 126, 0, item, "counter"),
+                        (item.rect.bottom, 0, item, "base"),
+                    )
+                )
+            else:
+                drawables.append((item.rect.bottom, 0, item, None))
+        drawables.extend(
+            (actor.rect.bottom, 1, actor, None)
+            for actor in extra_objects
+        )
+
+        for depth, kind, item, layer in sorted(
+            drawables,
+            key=lambda entry: entry[0],
+        ):
+            is_foreground = (
+                player_rect is not None
+                and depth > player_rect.bottom
+            )
+            if player_rect is not None and is_foreground != foreground:
+                continue
+            location_id = getattr(item, "location_id", None)
+            if (
+                location_id is not None
+                and location_id not in self._unlocked_location_ids
+            ):
+                continue
+
+            rect = camera.apply(item.rect)
+            if not rect.inflate(20, 20).colliderect(viewport):
+                continue
+            if kind == 0:
+                self._draw_object(screen, item, rect, elapsed, layer)
+            else:
+                item.draw(screen, camera)
+
+    def _draw_object(self, screen, item, rect, elapsed, layer=None):
+        self._draw_object_shadow(screen, item, rect, layer)
+        if rect.size == item.rect.size:
+            self._draw_object_shape(screen, item, rect, elapsed, layer)
+            return
+
+        object_surface = pygame.Surface(item.rect.size, pygame.SRCALPHA)
+        self._draw_object_shape(
+            object_surface,
+            item,
+            object_surface.get_rect(),
+            elapsed,
+            layer,
+        )
+        scaled_surface = pygame.transform.scale(object_surface, rect.size)
+        screen.blit(scaled_surface, rect)
+
+    @staticmethod
+    def _draw_object_shadow(screen, item, rect, layer):
+        if item.kind in BeachWorld.MARKET_STALLS and layer != "back":
+            return
+        if item.kind == "palm":
+            shadow = pygame.Rect(
+                rect.centerx - rect.width // 5,
+                rect.bottom - rect.height // 5,
+                round(rect.width * 1.15),
+                max(5, round(rect.height * 0.24)),
+            )
+        elif item.kind == "field_tree":
+            shadow = pygame.Rect(
+                rect.x + rect.width // 6,
+                rect.bottom - rect.height // 5,
+                round(rect.width * 1.1),
+                max(5, round(rect.height * 0.23)),
+            )
+        elif item.kind in ("hut", "ruins_house"):
+            shadow = pygame.Rect(
+                rect.x + rect.width // 4,
+                rect.bottom - max(4, rect.height // 8),
+                round(rect.width * 0.9),
+                max(6, round(rect.height * 0.28)),
+            )
+        elif item.kind in (
+            "rock",
+            "umbrella",
+            "chair",
+            "driftwood",
+            "sign",
+            "field_rock",
+            "bush",
+        ):
+            shadow = pygame.Rect(
+                rect.x + rect.width // 5,
+                rect.bottom - max(3, rect.height // 5),
+                round(rect.width * 0.7),
+                max(3, round(rect.height * 0.2)),
+            )
+        else:
+            return
+        shadow_color = (
+            (91, 119, 72)
+            if item.kind in ("field_tree", "bush", "field_rock")
+            else settings.SAND_SHADOW_COLOR
+        )
+        pygame.draw.ellipse(screen, shadow_color, shadow)
+        if item.kind == "palm":
+            crown = (
+                shadow.centerx + shadow.width // 6,
+                shadow.centery,
+            )
+            for index in range(7):
+                angle = math.tau * index / 7
+                direction = pygame.Vector2(
+                    math.cos(angle) * shadow.width * 0.42,
+                    math.sin(angle) * shadow.height * 0.78,
+                )
+                end = pygame.Vector2(crown) + direction
+                pygame.draw.line(
+                    screen,
+                    (191, 157, 108),
+                    crown,
+                    (round(end.x), round(end.y)),
+                    max(2, round(rect.width * 0.025)),
+                )
+                perpendicular = pygame.Vector2(-math.sin(angle), math.cos(angle))
+                for leaflet_index in range(1, 5):
+                    stem = pygame.Vector2(crown) + direction * (
+                        leaflet_index / 5
+                    )
+                    length = max(2, round(rect.width * 0.045))
+                    for side in (-1, 1):
+                        tip = stem + perpendicular * length * side
+                        pygame.draw.line(
+                            screen,
+                            (191, 157, 108),
+                            (round(stem.x), round(stem.y)),
+                            (round(tip.x), round(tip.y)),
+                            2,
+                        )
+
+    def _draw_object_shape(self, screen, item, rect, elapsed, layer=None):
+        if item.kind in self.grass_field.OBJECT_SIZES:
+            self.grass_field.draw_object(screen, item, rect, elapsed)
+        elif item.kind in self.MARKET_STALLS:
+            self._draw_market_stall(screen, item.kind, rect, layer)
+        elif item.kind == "player_house":
+            self.player_house.draw_exterior(screen, rect)
+        elif item.kind == "cove_shipwreck":
+            self._draw_shipwreck(screen, rect)
+        elif item.kind == "cove_debris":
+            self._draw_debris(screen, rect, (131, 92, 58))
+        elif item.kind == "cove_crate":
+            self._draw_crate(screen, rect)
+        elif item.kind == "cove_logbook":
+            self._draw_clue_book(screen, rect)
+        elif item.kind == "ruins_house":
+            self._draw_ruined_house(screen, rect)
+        elif item.kind == "ruins_column":
+            self._draw_column(screen, rect)
+        elif item.kind == "ruins_vines":
+            self._draw_vines(screen, rect)
+        elif item.kind == "ruins_marker":
+            self._draw_ruins_marker(screen, rect)
+        elif item.kind == "ruins_stones":
+            self._draw_debris(screen, rect, (122, 128, 111))
+        elif item.kind == "passage_arch":
+            self._draw_passage_arch(screen, rect)
+        elif item.kind == "passage_rune":
+            self._draw_passage_rune(screen, rect)
+        elif item.kind == "sealed_door":
+            self._draw_sealed_door(screen, rect)
+        elif item.kind == "passage_debris":
+            self._draw_debris(screen, rect, (102, 110, 106))
+        elif item.kind == "historical_record":
+            self._draw_historical_record(screen, item.record_id, rect)
+        elif item.kind == "snake_tracks":
+            self._draw_snake_tracks(screen, rect)
+        elif item.kind == "snake_warning_sign":
+            self._draw_warning_sign(
+                screen,
+                rect,
+                (112, 78, 51),
+                (198, 169, 119),
+                (92, 116, 105),
+            )
+        elif item.kind == "ruins_marked_tree":
+            self._draw_marked_tree(screen, rect)
+        elif item.kind == "ruins_warning_sign":
+            self._draw_warning_sign(
+                screen,
+                rect,
+                (79, 83, 68),
+                (145, 143, 111),
+                (72, 98, 79),
+            )
+        elif item.kind == "palm":
+            base_x = rect.centerx
+            base_y = rect.bottom - 8
+            top = (
+                base_x + round(math.sin(elapsed * 1.2 + item.rect.x) * 2),
+                rect.y + 16,
+            )
+            trunk = [
+                (base_x - 8, base_y),
+                (base_x + 7, base_y),
+                (top[0] + 5, top[1]),
+                (top[0] - 4, top[1]),
+            ]
+            pygame.draw.polygon(screen, (111, 73, 48), trunk)
+            pygame.draw.polygon(
+                screen,
+                (158, 111, 70),
+                [
+                    (base_x - 4, base_y - 2),
+                    (base_x + 2, base_y - 2),
+                    (top[0] + 2, top[1] + 2),
+                    (top[0] - 2, top[1] + 3),
+                ],
+            )
+            for bark_y in range(base_y - 14, top[1] + 8, -14):
+                bark_x = base_x + (bark_y - base_y) // 14
+                pygame.draw.line(
+                    screen,
+                    (105, 70, 47),
+                    (bark_x - 4, bark_y),
+                    (bark_x + 4, bark_y - 2),
+                    2,
+                )
+            leaf_sway = math.sin(
+                elapsed * 1.7 + item.rect.x * 0.03
+            ) * 5
+            for index in range(7):
+                angle = math.tau * index / 7 + leaf_sway * 0.025
+                end = (
+                    top[0] + round(math.cos(angle) * 31),
+                    top[1] + round(math.sin(angle) * 21),
+                )
+                pygame.draw.line(screen, (43, 98, 65), top, end, 5)
+                pygame.draw.line(screen, (111, 174, 87), top, end, 2)
+                perpendicular = pygame.Vector2(
+                    -math.sin(angle),
+                    math.cos(angle),
+                )
+                direction = pygame.Vector2(end) - pygame.Vector2(top)
+                for leaflet_index in range(1, 6):
+                    progress = leaflet_index / 6
+                    stem = pygame.Vector2(top) + direction * progress
+                    leaflet_length = round(
+                        math.sin(progress * math.pi) * 8
+                    )
+                    for side in (-1, 1):
+                        tip = stem + perpendicular * leaflet_length * side
+                        pygame.draw.line(
+                            screen,
+                            (64, 133, 73),
+                            stem,
+                            tip,
+                            3,
+                        )
+                        pygame.draw.line(
+                            screen,
+                            (139, 190, 96),
+                            (round(stem.x), round(stem.y)),
+                            (
+                                round(stem.x + (tip.x - stem.x) * 0.72),
+                                round(stem.y + (tip.y - stem.y) * 0.72),
+                            ),
+                            1,
+                        )
+                pygame.draw.polygon(
+                    screen,
+                    (49, 112, 72),
+                    [
+                        top,
+                        end,
+                        (
+                            top[0] + round(math.cos(angle + 0.42) * 18),
+                            top[1] + round(math.sin(angle + 0.42) * 14),
+                        ),
+                    ],
+                )
+            pygame.draw.circle(screen, (74, 139, 78), top, 7)
+            pygame.draw.circle(screen, (147, 183, 94), (top[0] - 2, top[1] - 2), 3)
+        elif item.kind == "rock":
+            pygame.draw.ellipse(screen, (127, 132, 119), rect)
+            pygame.draw.ellipse(
+                screen,
+                (160, 164, 145),
+                (rect.x + 5, rect.y + 4, rect.width // 2, rect.height // 2),
+            )
+        elif item.kind == "umbrella":
+            center = (rect.centerx, rect.y + 21)
+            pygame.draw.rect(
+                screen,
+                (129, 94, 60),
+                (center[0] - 2, center[1], 4, rect.height - 18),
+            )
+            pygame.draw.ellipse(
+                screen,
+                (221, 110, 93),
+                (rect.x + 4, rect.y + 2, rect.width - 8, 34),
+            )
+            pygame.draw.polygon(
+                screen,
+                (246, 190, 113),
+                [
+                    (rect.centerx, rect.y + 4),
+                    (rect.right - 5, rect.y + 19),
+                    (rect.centerx, rect.y + 33),
+                ],
+            )
+        elif item.kind == "chair":
+            color = (62, 131, 150)
+            pygame.draw.polygon(
+                screen,
+                color,
+                [
+                    (rect.x + 8, rect.y + 5),
+                    (rect.x + 36, rect.y + 13),
+                    (rect.x + 27, rect.y + 28),
+                    (rect.x + 4, rect.y + 20),
+                ],
+            )
+            pygame.draw.line(screen, (125, 86, 56), (rect.x + 5, rect.y + 18), (rect.x + 13, rect.bottom), 3)
+            pygame.draw.line(screen, (125, 86, 56), (rect.x + 35, rect.y + 23), (rect.x + 30, rect.bottom), 3)
+            pygame.draw.line(screen, (125, 86, 56), (rect.x + 10, rect.y + 24), (rect.x + 37, rect.y + 34), 3)
+        elif item.kind == "driftwood":
+            pygame.draw.line(
+                screen,
+                (130, 94, 62),
+                rect.midleft,
+                rect.midright,
+                8,
+            )
+            pygame.draw.line(
+                screen,
+                (154, 117, 78),
+                (rect.centerx, rect.centery),
+                (rect.centerx - 14, rect.y + 1),
+                4,
+            )
+        elif item.kind == "plant":
+            base = (rect.centerx, rect.bottom - 3)
+            sway = round(
+                math.sin(elapsed * 1.4 + item.rect.x * 0.02) * 2
+            )
+            for leaf_index in range(5):
+                leaf_x = rect.x + 7 + leaf_index * 7
+                leaf_y = rect.y + 12 + abs(2 - leaf_index) * 2
+                pygame.draw.line(
+                    screen,
+                    (79, 125, 76),
+                    base,
+                    (leaf_x + sway, leaf_y + 7),
+                    2,
+                )
+                pygame.draw.ellipse(
+                    screen,
+                    (74, 145, 92),
+                    (leaf_x - 2 + sway, leaf_y, 10, 7),
+                )
+            pygame.draw.circle(
+                screen,
+                (240, 191, 131),
+                (base[0], base[1] - 4),
+                3,
+            )
+        elif item.kind == "fence":
+            rail_y = rect.y + 12
+            pygame.draw.rect(
+                screen,
+                (150, 106, 69),
+                (rect.x + 3, rail_y, rect.width - 6, 6),
+            )
+            pygame.draw.rect(
+                screen,
+                (128, 88, 59),
+                (rect.x + 3, rail_y + 15, rect.width - 6, 6),
+            )
+            for post_x in range(rect.x + 6, rect.right - 4, 22):
+                pygame.draw.rect(
+                    screen,
+                    (171, 125, 82),
+                    (post_x, rect.y + 3, 7, rect.height - 4),
+                )
+                pygame.draw.polygon(
+                    screen,
+                    (171, 125, 82),
+                    [
+                        (post_x, rect.y + 5),
+                        (post_x + 3, rect.y),
+                        (post_x + 7, rect.y + 5),
+                    ],
+                )
+        elif item.kind == "sign":
+            board = pygame.Rect(rect.x + 5, rect.y + 6, rect.width - 10, 24)
+            pygame.draw.rect(
+                screen,
+                (133, 87, 54),
+                (rect.centerx - 3, rect.y + 25, 6, rect.height - 25),
+            )
+            pygame.draw.rect(screen, (144, 99, 62), board)
+            pygame.draw.rect(
+                screen,
+                (194, 150, 98),
+                board.inflate(-4, -4),
+            )
+            pygame.draw.circle(
+                screen,
+                (102, 120, 79),
+                board.center,
+                4,
+            )
+        else:
+            self._draw_hut(screen, rect)
+
+    @staticmethod
+    def _draw_historical_record(screen, record_id, rect):
+        record = HISTORICAL_RECORDS_BY_ID[record_id]
+        if record.visual == "paper":
+            pygame.draw.rect(screen, (111, 77, 49), rect.move(2, 2))
+            pygame.draw.rect(screen, (224, 204, 157), rect)
+            pygame.draw.rect(screen, (143, 111, 68), rect, 2)
+            pygame.draw.line(
+                screen,
+                (150, 117, 75),
+                (rect.x + 7, rect.y + 10),
+                (rect.right - 7, rect.y + 10),
+                2,
+            )
+            pygame.draw.line(
+                screen,
+                (150, 117, 75),
+                (rect.x + 7, rect.y + 17),
+                (rect.right - 10, rect.y + 17),
+                2,
+            )
+            pygame.draw.line(
+                screen,
+                (150, 117, 75),
+                (rect.x + 7, rect.y + 24),
+                (rect.right - 14, rect.y + 24),
+                2,
+            )
+        elif record.visual == "stone":
+            pygame.draw.polygon(
+                screen,
+                (75, 82, 72),
+                (
+                    (rect.x + 3, rect.y + 5),
+                    (rect.right - 5, rect.y + 2),
+                    (rect.right - 2, rect.bottom - 5),
+                    (rect.x + 7, rect.bottom - 2),
+                ),
+            )
+            pygame.draw.line(
+                screen,
+                (193, 184, 142),
+                (rect.x + 12, rect.y + 10),
+                (rect.x + 29, rect.y + 8),
+                2,
+            )
+            pygame.draw.line(
+                screen,
+                (193, 184, 142),
+                (rect.x + 18, rect.y + 12),
+                (rect.x + 15, rect.bottom - 10),
+                2,
+            )
+            pygame.draw.line(
+                screen,
+                (193, 184, 142),
+                (rect.x + 28, rect.y + 12),
+                (rect.right - 11, rect.bottom - 9),
+                2,
+            )
+        else:
+            pygame.draw.rect(screen, (62, 69, 66), rect)
+            pygame.draw.rect(screen, (131, 135, 117), rect, 2)
+            pygame.draw.line(
+                screen,
+                (34, 41, 40),
+                (rect.x + 6, rect.y + 8),
+                (rect.right - 6, rect.bottom - 8),
+                2,
+            )
+            pygame.draw.circle(
+                screen,
+                (190, 133, 63),
+                rect.center,
+                max(3, rect.height // 6),
+            )
+
+    @staticmethod
+    def _draw_snake_tracks(screen, rect):
+        track_color = (163, 128, 83)
+        for index in range(3):
+            y = rect.y + 5 + index * 9
+            points = (
+                (rect.x + 3, y + 3),
+                (rect.x + 26, y),
+                (rect.x + 52, y + 5),
+                (rect.x + 78, y + 1),
+                (rect.right - 4, y + 4),
+            )
+            pygame.draw.lines(
+                screen,
+                track_color,
+                False,
+                points,
+                max(1, rect.height // 10),
+            )
+        for x in (rect.x + 8, rect.right - 15):
+            pygame.draw.ellipse(
+                screen,
+                (143, 111, 73),
+                (x, rect.y + 11, 8, 5),
+            )
+
+    @staticmethod
+    def _draw_warning_sign(screen, rect, wood_color, board_color, mark_color):
+        pygame.draw.rect(
+            screen,
+            (72, 57, 42),
+            (rect.centerx - 3, rect.y + 25, 6, rect.height - 25),
+        )
+        board = pygame.Rect(rect.x + 2, rect.y + 2, rect.width - 4, 27)
+        pygame.draw.rect(screen, wood_color, board)
+        pygame.draw.rect(screen, board_color, board.inflate(-4, -4))
+        pygame.draw.line(
+            screen,
+            mark_color,
+            (board.x + 7, board.y + 10),
+            (board.right - 7, board.y + 10),
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            mark_color,
+            (board.centerx, board.y + 7),
+            (board.centerx, board.bottom - 6),
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            mark_color,
+            (board.x + 8, board.bottom - 6),
+            (board.centerx, board.y + 8),
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            mark_color,
+            (board.centerx, board.y + 8),
+            (board.right - 8, board.bottom - 6),
+            2,
+        )
+
+    @staticmethod
+    def _draw_marked_tree(screen, rect):
+        pygame.draw.ellipse(
+            screen,
+            (71, 79, 63),
+            (rect.x + 4, rect.bottom - 18, rect.width - 8, 16),
+        )
+        pygame.draw.polygon(
+            screen,
+            (93, 79, 57),
+            (
+                (rect.x + 15, rect.bottom - 10),
+                (rect.x + 18, rect.y + 32),
+                (rect.x + 24, rect.y + 8),
+                (rect.x + 31, rect.y + 31),
+                (rect.right - 10, rect.bottom - 12),
+            ),
+        )
+        pygame.draw.line(
+            screen,
+            (160, 143, 100),
+            (rect.centerx, rect.y + 46),
+            (rect.centerx, rect.y + 76),
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            (160, 143, 100),
+            (rect.x + 16, rect.y + 61),
+            (rect.centerx, rect.y + 48),
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            (160, 143, 100),
+            (rect.centerx, rect.y + 48),
+            (rect.right - 13, rect.y + 61),
+            2,
+        )
+
+    @staticmethod
+    def _draw_shipwreck(screen, rect):
+        hull = (
+            (rect.x + 8, rect.y + rect.height // 2),
+            (rect.right - 8, rect.y + rect.height // 2),
+            (rect.right - 34, rect.bottom - 10),
+            (rect.x + 32, rect.bottom - 10),
+        )
+        pygame.draw.polygon(screen, (105, 67, 45), hull)
+        pygame.draw.polygon(
+            screen,
+            (148, 101, 62),
+            (
+                (rect.x + 18, rect.y + rect.height // 2 + 8),
+                (rect.right - 22, rect.y + rect.height // 2 + 8),
+                (rect.right - 40, rect.bottom - 18),
+                (rect.x + 39, rect.bottom - 18),
+            ),
+        )
+        for y in range(rect.y + rect.height // 2 + 12, rect.bottom - 14, 14):
+            pygame.draw.line(
+                screen,
+                (91, 62, 44),
+                (rect.x + 38, y),
+                (rect.right - 40, y),
+                3,
+            )
+        mast_x = rect.centerx - 18
+        pygame.draw.line(
+            screen,
+            (91, 63, 45),
+            (mast_x, rect.y + 12),
+            (mast_x + 9, rect.bottom - 14),
+            7,
+        )
+        pygame.draw.polygon(
+            screen,
+            (191, 177, 139),
+            [
+                (mast_x + 10, rect.y + 26),
+                (mast_x + 71, rect.y + 53),
+                (mast_x + 11, rect.y + 67),
+            ],
+        )
+        pygame.draw.polygon(
+            screen,
+            (124, 113, 91),
+            [
+                (mast_x + 17, rect.y + 42),
+                (mast_x + 55, rect.y + 54),
+                (mast_x + 19, rect.y + 58),
+            ],
+        )
+
+    @staticmethod
+    def _draw_debris(screen, rect, color):
+        pygame.draw.line(
+            screen,
+            (77, 70, 59),
+            rect.midleft,
+            rect.midright,
+            max(4, rect.height // 4),
+        )
+        pygame.draw.line(
+            screen,
+            color,
+            (rect.x + rect.width // 4, rect.y + rect.height - 2),
+            (rect.centerx, rect.y + 2),
+            max(3, rect.height // 5),
+        )
+        pygame.draw.line(
+            screen,
+            color,
+            (rect.centerx, rect.y + 3),
+            (rect.right - 4, rect.bottom - 5),
+            max(3, rect.height // 5),
+        )
+
+    @staticmethod
+    def _draw_crate(screen, rect):
+        pygame.draw.rect(screen, (104, 71, 47), rect)
+        pygame.draw.rect(screen, (159, 112, 66), rect.inflate(-5, -5))
+        pygame.draw.line(
+            screen,
+            (95, 62, 42),
+            rect.topleft,
+            rect.bottomright,
+            3,
+        )
+        pygame.draw.line(
+            screen,
+            (95, 62, 42),
+            rect.topright,
+            rect.bottomleft,
+            3,
+        )
+
+    @staticmethod
+    def _draw_clue_book(screen, rect):
+        pygame.draw.rect(screen, (91, 62, 46), rect)
+        pygame.draw.rect(screen, (194, 170, 124), rect.inflate(-5, -5))
+        pygame.draw.line(
+            screen,
+            (102, 78, 55),
+            (rect.centerx, rect.y + 4),
+            (rect.centerx, rect.bottom - 4),
+            3,
+        )
+        pygame.draw.line(
+            screen,
+            (58, 91, 82),
+            (rect.x + 13, rect.y + 12),
+            (rect.x + 25, rect.y + 17),
+            3,
+        )
+
+    @staticmethod
+    def _draw_ruined_house(screen, rect):
+        wall_rect = pygame.Rect(
+            rect.x + 8,
+            rect.y + 35,
+            rect.width - 16,
+            rect.height - 42,
+        )
+        pygame.draw.rect(screen, (62, 76, 62), wall_rect)
+        pygame.draw.rect(screen, (127, 132, 105), wall_rect.inflate(-6, -5))
+        pygame.draw.rect(
+            screen,
+            (164, 155, 117),
+            (wall_rect.x + 3, wall_rect.y + 3, wall_rect.width - 6, 8),
+        )
+        for row in range(3):
+            y = wall_rect.y + 18 + row * 20
+            offset = 10 if row % 2 else 0
+            for column in range(4):
+                x = wall_rect.x + 10 + column * 36 + offset
+                if x + 26 >= wall_rect.right:
+                    continue
+                pygame.draw.rect(
+                    screen,
+                    (139 + row * 3, 137 + column * 2, 108),
+                    (x, y, 25, 13),
+                )
+                pygame.draw.line(
+                    screen,
+                    (100, 107, 86),
+                    (x + 3, y + 3),
+                    (x + 20, y + 3),
+                    1,
+                )
+        roof_points = (
+            (rect.x + 2, rect.y + 38),
+            (rect.x + 28, rect.y + 17),
+            (rect.centerx - 5, rect.y + 3),
+            (rect.centerx + 22, rect.y + 16),
+            (rect.right - 4, rect.y + 34),
+            (rect.right - 8, rect.y + 45),
+            (rect.centerx + 4, rect.y + 27),
+            (rect.x + 22, rect.y + 46),
+        )
+        pygame.draw.polygon(screen, (68, 78, 60), roof_points)
+        pygame.draw.polygon(
+            screen,
+            (104, 119, 84),
+            (
+                (rect.x + 16, rect.y + 35),
+                (rect.x + 33, rect.y + 20),
+                (rect.centerx - 5, rect.y + 8),
+                (rect.centerx + 10, rect.y + 20),
+                (rect.right - 14, rect.y + 36),
+                (rect.centerx + 4, rect.y + 29),
+                (rect.x + 27, rect.y + 41),
+            ),
+        )
+        for offset in (0, 1, 2):
+            pygame.draw.line(
+                screen,
+                (79, 91, 67),
+                (rect.x + 24 + offset * 8, rect.y + 34 + offset * 3),
+                (rect.centerx - 5 + offset * 8, rect.y + 9 + offset * 5),
+                3,
+            )
+        pygame.draw.rect(
+            screen,
+            (58, 60, 49),
+            (rect.centerx - 19, rect.centery - 2, 38, rect.height // 2 + 5),
+        )
+        pygame.draw.rect(
+            screen,
+            (89, 74, 56),
+            (rect.centerx - 15, rect.centery + 2, 30, rect.height // 2),
+        )
+        pygame.draw.rect(
+            screen,
+            (54, 80, 71),
+            (rect.x + 20, rect.y + 53, 24, 21),
+        )
+        pygame.draw.rect(
+            screen,
+            (179, 173, 132),
+            (rect.x + 18, rect.y + 51, 28, 4),
+        )
+        pygame.draw.line(
+            screen,
+            (75, 120, 71),
+            (rect.x + 14, rect.y + 40),
+            (rect.x + 22, rect.bottom - 5),
+            4,
+        )
+        pygame.draw.ellipse(
+            screen,
+            (78, 138, 76),
+            (rect.x + 11, rect.y + 54, 17, 15),
+        )
+
+    @staticmethod
+    def _draw_hut(screen, rect):
+        body = pygame.Rect(
+            rect.x + 12,
+            rect.y + 34,
+            rect.width - 24,
+            rect.height - 39,
+        )
+        pygame.draw.rect(screen, (101, 69, 48), body.inflate(4, 3))
+        pygame.draw.rect(screen, (232, 199, 144), body)
+        pygame.draw.rect(
+            screen,
+            (247, 220, 166),
+            (body.x + 3, body.y + 3, body.width - 6, body.height - 6),
+        )
+
+        roof = (
+            (rect.x + 2, rect.y + 37),
+            (rect.x + 24, rect.y + 16),
+            (rect.centerx, rect.y + 3),
+            (rect.right - 23, rect.y + 17),
+            (rect.right - 2, rect.y + 37),
+            (rect.right - 11, rect.y + 42),
+            (rect.centerx, rect.y + 23),
+            (rect.x + 11, rect.y + 42),
+        )
+        pygame.draw.polygon(screen, (107, 65, 45), roof)
+        pygame.draw.polygon(
+            screen,
+            (174, 100, 62),
+            (
+                (rect.x + 12, rect.y + 35),
+                (rect.x + 28, rect.y + 19),
+                (rect.centerx, rect.y + 7),
+                (rect.right - 27, rect.y + 20),
+                (rect.right - 12, rect.y + 35),
+                (rect.centerx, rect.y + 26),
+            ),
+        )
+        for index in range(5):
+            x = rect.x + 26 + index * 14
+            pygame.draw.line(
+                screen,
+                (206, 133, 79),
+                (rect.centerx, rect.y + 8),
+                (x, rect.y + 34),
+                2,
+            )
+        pygame.draw.line(
+            screen,
+            (111, 69, 47),
+            (rect.x + 8, rect.y + 37),
+            (rect.right - 8, rect.y + 37),
+            5,
+        )
+
+        door = pygame.Rect(
+            rect.centerx - 11,
+            rect.y + 54,
+            22,
+            rect.bottom - (rect.y + 54) - 5,
+        )
+        pygame.draw.ellipse(
+            screen,
+            (91, 61, 43),
+            (door.x, door.y - 7, door.width, 16),
+        )
+        pygame.draw.rect(screen, (91, 61, 43), door)
+        pygame.draw.circle(
+            screen,
+            (232, 187, 105),
+            (door.right - 5, door.centery + 3),
+            2,
+        )
+
+        window = pygame.Rect(rect.x + 19, rect.y + 48, 23, 21)
+        pygame.draw.rect(screen, (101, 69, 47), window.inflate(4, 4))
+        pygame.draw.rect(screen, (104, 174, 177), window)
+        pygame.draw.line(
+            screen,
+            (244, 224, 172),
+            window.midtop,
+            window.midbottom,
+            2,
+        )
+        pygame.draw.line(
+            screen,
+            (244, 224, 172),
+            window.midleft,
+            window.midright,
+            2,
+        )
+        pygame.draw.rect(
+            screen,
+            (134, 83, 55),
+            (window.x - 3, window.bottom + 2, window.width + 6, 5),
+        )
+        pygame.draw.circle(
+            screen,
+            (233, 150, 100),
+            (window.x + 4, window.bottom - 1),
+            3,
+        )
+        pygame.draw.circle(
+            screen,
+            (245, 204, 117),
+            (window.centerx, window.bottom - 2),
+            3,
+        )
+
+    @staticmethod
+    def _draw_column(screen, rect):
+        pygame.draw.ellipse(
+            screen,
+            (86, 97, 81),
+            (rect.x + 2, rect.bottom - 20, rect.width - 4, 18),
+        )
+        pygame.draw.rect(
+            screen,
+            (145, 147, 120),
+            (rect.x + 8, rect.y + 12, rect.width - 16, rect.height - 28),
+        )
+        pygame.draw.rect(
+            screen,
+            (170, 164, 129),
+            (rect.x + 3, rect.y + 7, rect.width - 6, 14),
+        )
+        pygame.draw.rect(
+            screen,
+            (105, 116, 94),
+            (rect.x, rect.bottom - 20, rect.width, 14),
+        )
+
+    @staticmethod
+    def _draw_vines(screen, rect):
+        for index in range(5):
+            x = rect.x + 8 + index * max(1, rect.width // 5)
+            pygame.draw.line(
+                screen,
+                (56, 112, 67),
+                (x, rect.y),
+                (x + (index % 2) * 9, rect.bottom),
+                3,
+            )
+            pygame.draw.ellipse(
+                screen,
+                (77, 141, 77),
+                (x - 4, rect.y + 11 + index * 4, 10, 7),
+            )
+
+    @staticmethod
+    def _draw_ruins_marker(screen, rect):
+        pygame.draw.rect(screen, (86, 94, 78), rect)
+        pygame.draw.rect(
+            screen,
+            (151, 148, 119),
+            rect.inflate(-8, -8),
+        )
+        center = rect.center
+        pygame.draw.line(
+            screen,
+            (67, 103, 88),
+            (center[0], rect.y + 15),
+            (center[0], rect.bottom - 16),
+            4,
+        )
+        pygame.draw.line(
+            screen,
+            (67, 103, 88),
+            (rect.x + 24, center[1] + 8),
+            (center[0], rect.y + 17),
+            4,
+        )
+        pygame.draw.line(
+            screen,
+            (67, 103, 88),
+            (center[0], rect.y + 17),
+            (rect.right - 22, center[1] + 8),
+            4,
+        )
+
+    @staticmethod
+    def _draw_passage_arch(screen, rect):
+        pygame.draw.rect(screen, (50, 59, 59), rect)
+        pygame.draw.rect(
+            screen,
+            (103, 111, 101),
+            (rect.x + 12, rect.y + 12, rect.width - 24, rect.height - 12),
+        )
+        pygame.draw.rect(
+            screen,
+            (37, 45, 48),
+            (rect.x + rect.width // 3, rect.y + rect.height // 3,
+             rect.width // 3, rect.height * 2 // 3),
+        )
+        pygame.draw.line(
+            screen,
+            (151, 139, 103),
+            (rect.x + 12, rect.y + 14),
+            (rect.right - 12, rect.y + 14),
+            8,
+        )
+
+    @staticmethod
+    def _draw_passage_rune(screen, rect):
+        pygame.draw.rect(screen, (70, 78, 76), rect)
+        pygame.draw.rect(screen, (116, 123, 108), rect.inflate(-8, -8))
+        symbol = (202, 177, 105)
+        center_x = rect.centerx
+        pygame.draw.line(
+            screen,
+            symbol,
+            (center_x, rect.y + 18),
+            (center_x, rect.bottom - 16),
+            4,
+        )
+        pygame.draw.line(
+            screen,
+            symbol,
+            (rect.x + 22, rect.centery),
+            (rect.right - 22, rect.centery),
+            4,
+        )
+        pygame.draw.circle(screen, symbol, rect.center, 7, 3)
+
+    @staticmethod
+    def _draw_sealed_door(screen, rect):
+        pygame.draw.rect(screen, (48, 56, 56), rect)
+        pygame.draw.rect(screen, (88, 98, 91), rect.inflate(-10, -10))
+        for y in range(rect.y + 22, rect.bottom - 10, 28):
+            pygame.draw.line(
+                screen,
+                (54, 64, 62),
+                (rect.x + 7, y),
+                (rect.right - 7, y),
+                3,
+            )
+        pygame.draw.circle(
+            screen,
+            (194, 157, 87),
+            (rect.centerx, rect.centery),
+            max(4, rect.width // 16),
+        )
+
+    def _draw_market_stall(self, screen, key, rect, layer=None):
+        roof_color, accent_color = self.MARKET_STALLS[key]
+        if layer not in ("counter", "base"):
+            pygame.draw.rect(
+                screen,
+                (117, 81, 55),
+                (rect.x + 10, rect.y + 38, rect.width - 20, 53),
+            )
+            pygame.draw.rect(
+                screen,
+                (235, 206, 154),
+                (rect.x + 16, rect.y + 48, rect.width - 32, 43),
+            )
+
+            pygame.draw.rect(
+                screen,
+                roof_color,
+                (rect.x + 4, rect.y + 27, rect.width - 8, 24),
+            )
+            stripe_width = (rect.width - 8) // 6
+            for stripe_index in range(6):
+                stripe_color = (
+                    settings.HUD_PANEL_COLOR
+                    if stripe_index % 2 == 0
+                    else roof_color
+                )
+                stripe_x = rect.x + 4 + stripe_index * stripe_width
+                pygame.draw.rect(
+                    screen,
+                    stripe_color,
+                    (stripe_x, rect.y + 27, stripe_width, 24),
+                )
+                pygame.draw.polygon(
+                    screen,
+                    stripe_color,
+                    [
+                        (stripe_x, rect.y + 49),
+                        (stripe_x + stripe_width - 1, rect.y + 49),
+                        (stripe_x + stripe_width - 1, rect.y + 57),
+                        (stripe_x + stripe_width // 2, rect.y + 52),
+                        (stripe_x, rect.y + 57),
+                    ],
+                )
+
+            sign_rect = pygame.Rect(rect.x + 20, rect.y + 3, rect.width - 40, 23)
+            pygame.draw.rect(screen, (117, 81, 55), sign_rect.inflate(4, 4))
+            sign_color = (
+                (112, 62, 49)
+                if self.marketplace_phase == "night"
+                else (190, 132, 57)
+                if self.marketplace_phase == "evening"
+                else accent_color
+            )
+            sign_text_color = (
+                (255, 232, 185)
+                if self.marketplace_phase != "day"
+                else settings.HUD_TEXT_COLOR
+            )
+            pygame.draw.rect(screen, sign_color, sign_rect)
+            sign = self.sign_font.render(
+                self.marketplace_sign_text(key),
+                True,
+                sign_text_color,
+            )
+            screen.blit(sign, sign.get_rect(center=sign_rect.center))
+
+            lantern_rect = pygame.Rect(rect.right - 27, rect.y + 7, 11, 17)
+            pygame.draw.rect(
+                screen,
+                (91, 66, 47),
+                lantern_rect.inflate(4, 4),
+                border_radius=2,
+            )
+            lantern_color = (
+                (255, 204, 102)
+                if self.marketplace_phase != "day"
+                else (148, 112, 69)
+            )
+            pygame.draw.rect(screen, lantern_color, lantern_rect, border_radius=2)
+            pygame.draw.rect(
+                screen,
+                (255, 241, 190),
+                (lantern_rect.x + 3, lantern_rect.y + 3, 3, 7),
+            )
+            for post_x in (rect.x + 12, rect.right - 20):
+                pygame.draw.rect(
+                    screen,
+                    (103, 68, 47),
+                    (post_x, rect.y + 49, 8, 78),
+                )
+                pygame.draw.line(
+                    screen,
+                    (191, 139, 88),
+                    (post_x + 2, rect.y + 54),
+                    (post_x + 2, rect.y + 119),
+                    2,
+                )
+            pygame.draw.line(
+                screen,
+                (246, 224, 181),
+                (rect.x + 7, rect.y + 28),
+                (rect.right - 7, rect.y + 28),
+                2,
+            )
+
+        if layer not in ("back", "base"):
+            pygame.draw.rect(
+                screen,
+                (127, 86, 56),
+                (rect.x + 8, rect.y + 91, rect.width - 16, 20),
+            )
+            pygame.draw.rect(
+                screen,
+                accent_color,
+                (rect.x + 16, rect.y + 95, rect.width - 32, 8),
+            )
+            counter = pygame.Rect(
+                rect.x + 14,
+                rect.y + 104,
+                rect.width - 28,
+                22,
+            )
+            pygame.draw.rect(screen, (117, 81, 55), counter)
+            pygame.draw.rect(
+                screen,
+                (175, 121, 76),
+                counter.inflate(-4, -5),
+            )
+            pygame.draw.circle(
+                screen,
+                (239, 211, 154),
+                (rect.x + 39, rect.y + 99),
+                5,
+            )
+            pygame.draw.circle(
+                screen,
+                (92, 151, 129),
+                (rect.x + 39, rect.y + 97),
+                3,
+            )
+            pygame.draw.rect(
+                screen,
+                (215, 164, 97),
+                (rect.right - 49, rect.y + 94, 10, 7),
+            )
+            pygame.draw.rect(
+                screen,
+                (247, 220, 164),
+                (rect.right - 47, rect.y + 91, 6, 4),
+            )
+
+        if layer in (None, "base"):
+            pygame.draw.rect(
+                screen,
+                (117, 81, 55),
+                (rect.x + 10, rect.y + 126, rect.width - 20, 16),
+            )
+            pygame.draw.line(
+                screen,
+                (186, 132, 82),
+                (rect.x + 13, rect.y + 130),
+                (rect.right - 13, rect.y + 130),
+                2,
+            )
+            pygame.draw.rect(
+                screen,
+                (91, 62, 45),
+                (rect.x + 14, rect.y + 141, rect.width - 28, 3),
+            )
