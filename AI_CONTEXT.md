@@ -57,5 +57,6 @@ AI contributors must read `AGENTS.md` and follow it. Before finishing, append a 
 - `python -m unittest discover -s tests` — 90 tests passed.
 - Git status reviewed before commit; no local save or preference files were included.
 
-**Known state / follow-up:**
-- Awaiting commit and push to the `main` branch of `origin`.
+**Published state:**
+- Initial commit: `59b02b9` (`Fix headless audio startup and add AI context log`).
+- Pushed successfully to `origin/main`.
