@@ -34,6 +34,8 @@ class EnvironmentEffects:
                 )
             )
         self.elapsed = 0.0
+        self.burst_particles = []
+        self._burst_random = random.Random(73)
         self._firefly_glow = pygame.Surface((17, 17), pygame.SRCALPHA)
         pygame.draw.circle(
             self._firefly_glow,
@@ -60,8 +62,54 @@ class EnvironmentEffects:
             world_height,
         )
 
+    def spawn_dig_burst(self, world_pos):
+        """Emit short-lived sand/soil particles while digging."""
+        for _ in range(5):
+            angle = self._burst_random.uniform(-math.pi * 0.9, -math.pi * 0.1)
+            speed = self._burst_random.uniform(28, 72)
+            self.burst_particles.append(
+                [
+                    float(world_pos[0]),
+                    float(world_pos[1]),
+                    math.cos(angle) * speed,
+                    math.sin(angle) * speed,
+                    0.45,
+                    0.45,
+                    self._burst_random.choice(((214, 182, 126), (176, 141, 92))),
+                    3,
+                ]
+            )
+
+    def spawn_discovery_burst(self, world_pos):
+        """Emit bright golden sparkles when a treasure is unearthed."""
+        for idx in range(14):
+            angle = idx * (math.tau / 14) + self._burst_random.uniform(-0.15, 0.15)
+            speed = self._burst_random.uniform(42, 105)
+            self.burst_particles.append(
+                [
+                    float(world_pos[0]),
+                    float(world_pos[1] - 10),
+                    math.cos(angle) * speed,
+                    math.sin(angle) * speed - 22,
+                    0.75,
+                    0.75,
+                    self._burst_random.choice(((255, 232, 134), (255, 248, 204), (124, 230, 198))),
+                    3,
+                ]
+            )
+
     def update(self, delta_time):
-        self.elapsed += max(0, delta_time)
+        dt = max(0.0, delta_time)
+        self.elapsed += dt
+        alive = []
+        for particle in self.burst_particles:
+            particle[0] += particle[2] * dt
+            particle[1] += particle[3] * dt
+            particle[3] += 130 * dt
+            particle[4] -= dt
+            if particle[4] > 0:
+                alive.append(particle)
+        self.burst_particles = alive
 
     def draw(self, screen, camera, enabled=True):
         if not enabled:
@@ -96,6 +144,39 @@ class EnvironmentEffects:
                     (screen_point[0], screen_point[1] - 3),
                     (screen_point[0], screen_point[1] + 4),
                 )
+
+        for px, py, _, _, life, max_life, color, size in self.burst_particles:
+            screen_rect = camera.apply(pygame.Rect(round(px), round(py), size, size))
+            if viewport.colliderect(screen_rect):
+                pygame.draw.rect(screen, color, screen_rect)
+
+    def draw_weather(self, screen, weather, enabled=True):
+        """Draw diagonal coastal rain streaks and splashes during rain."""
+        if not enabled or weather not in ("rain", "storm"):
+            return
+
+        width, height = screen.get_size()
+        for idx in range(64):
+            rx = (idx * 197 + round(self.elapsed * 210)) % (width + 80) - 40
+            ry = (idx * 131 + round(self.elapsed * 540)) % (height + 40) - 20
+            pygame.draw.line(
+                screen,
+                (176, 204, 228),
+                (rx, ry),
+                (rx - 6, ry + 15),
+                1,
+            )
+            if idx % 5 == 0 and ry > height * 0.25:
+                splash_x = (idx * 251 + round(self.elapsed * 18)) % width
+                splash_y = (idx * 163) % height
+                pulse = round((math.sin(self.elapsed * 10 + idx) + 1) * 2.5)
+                if pulse > 1:
+                    pygame.draw.ellipse(
+                        screen,
+                        (192, 218, 236),
+                        (splash_x - pulse, splash_y - 1, pulse * 2, 3),
+                        1,
+                    )
 
     def draw_night_fireflies(self, screen, camera):
         """Add a few softly glowing insects to the darkened world."""

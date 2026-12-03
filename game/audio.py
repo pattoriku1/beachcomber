@@ -36,6 +36,9 @@ class AudioManager:
         "discovery": "discovery.wav",
         "dig": "dig.wav",
         "night_ambience": "night_ambience.wav",
+        "day_ambience": "day_ambience.wav",
+        "rain_ambience": "rain_ambience.wav",
+        "day_gull": "day_gull.wav",
         "night_footstep": "night_footstep.wav",
         "monster_warning": "monster_warning.wav",
         "monster_step": "monster_step.wav",
@@ -70,8 +73,10 @@ class AudioManager:
         self.snake_warning_timer = 0.0
         self.snake_movement_timer = 0.0
         self.environment_cue_timer = 18.0
+        self.day_cue_timer = 12.0
         self.environment_random = random.Random(317)
         self.ambient_playing = False
+        self.ambient_mode = None
         self.apply_preferences(preferences)
 
         try:
@@ -148,6 +153,9 @@ class AudioManager:
             ),
             "dig": self._make_dig_sound(),
             "night_ambience": self._make_night_ambience(),
+            "day_ambience": self._make_day_ambience(),
+            "rain_ambience": self._make_rain_ambience(),
+            "day_gull": self._make_day_gull(),
             "night_footstep": self._make_player_footstep(),
             "monster_warning": self._make_sequence(
                 ((218, 0.16), (154, 0.22)),
@@ -236,6 +244,61 @@ class AudioManager:
             thud = math.sin(math.tau * 135 * time) * 0.50
             grit = randomizer.uniform(-1, 1) * 0.25
             value = (thud + grit) * envelope * 0.52
+            samples.extend(struct.pack("<h", round(value * 32767)))
+        return cls._sound_from_samples(bytes(samples))
+
+    @classmethod
+    def _make_day_ambience(cls):
+        """Synthesize rhythmic coastal surf and gentle breeze."""
+        randomizer = random.Random(211)
+        sample_count = round(SAMPLE_RATE * 3.2)
+        samples = bytearray()
+        smooth_noise = 0.0
+        for index in range(sample_count):
+            time = index / SAMPLE_RATE
+            edge_fade = min(
+                1.0,
+                index / (SAMPLE_RATE * 0.16),
+                (sample_count - index) / (SAMPLE_RATE * 0.16),
+            )
+            surf_swell = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(math.tau * time / 3.2))
+            raw = randomizer.uniform(-1, 1)
+            smooth_noise = smooth_noise * 0.88 + raw * 0.12
+            breeze = math.sin(math.tau * 96 * time) * 0.025
+            value = (smooth_noise * 0.42 * surf_swell + breeze) * edge_fade * 0.46
+            samples.extend(struct.pack("<h", round(value * 32767)))
+        return cls._sound_from_samples(bytes(samples))
+
+    @classmethod
+    def _make_rain_ambience(cls):
+        """Synthesize steady soft coastal rainfall."""
+        randomizer = random.Random(223)
+        sample_count = round(SAMPLE_RATE * 2.4)
+        samples = bytearray()
+        smooth_noise = 0.0
+        for index in range(sample_count):
+            edge_fade = min(
+                1.0,
+                index / (SAMPLE_RATE * 0.12),
+                (sample_count - index) / (SAMPLE_RATE * 0.12),
+            )
+            raw = randomizer.uniform(-1, 1)
+            smooth_noise = smooth_noise * 0.72 + raw * 0.28
+            value = (smooth_noise * 0.26 + raw * 0.05) * edge_fade * 0.5
+            samples.extend(struct.pack("<h", round(value * 32767)))
+        return cls._sound_from_samples(bytes(samples))
+
+    @classmethod
+    def _make_day_gull(cls):
+        """Synthesize a soft distant seabird call."""
+        sample_count = round(SAMPLE_RATE * 0.46)
+        samples = bytearray()
+        for index in range(sample_count):
+            time = index / SAMPLE_RATE
+            envelope = math.sin(math.pi * index / sample_count) ** 1.4
+            freq = 1280 - 340 * (index / sample_count)
+            tone = math.sin(math.tau * freq * time) * 0.18
+            value = tone * envelope * 0.28
             samples.extend(struct.pack("<h", round(value * 32767)))
         return cls._sound_from_samples(bytes(samples))
 
@@ -395,6 +458,7 @@ class AudioManager:
         snake_position=None,
         watch_nearby=False,
         environment_zone=None,
+        weather="clear",
     ):
         """Schedule effects and night audio without blocking the game loop."""
         if not self.available:
@@ -425,14 +489,35 @@ class AudioManager:
         else:
             self.dig_timer = 0.0
 
-        if nighttime:
-            if not self.ambient_playing:
-                self.ambient_channel.play(self.sounds["night_ambience"], loops=-1)
-                self.ambient_playing = True
-            self.ambient_channel.set_volume(self._ambient_mixer_volume)
-        elif self.ambient_playing:
-            self.ambient_channel.fadeout(650)
-            self.ambient_playing = False
+        desired_ambient = (
+            "rain_ambience"
+            if weather in ("rain", "storm")
+            else ("night_ambience" if nighttime else "day_ambience")
+        )
+        if desired_ambient != self.ambient_mode:
+            self.ambient_channel.play(self.sounds[desired_ambient], loops=-1)
+            self.ambient_mode = desired_ambient
+        self.ambient_playing = bool(nighttime)
+        self.ambient_channel.set_volume(self._ambient_mixer_volume)
+
+        if not nighttime and weather not in ("rain", "storm"):
+            self.day_cue_timer -= delta_time
+            if (
+                self.day_cue_timer <= 0
+                and not self.environment_channel.get_busy()
+            ):
+                cue = (
+                    "day_gull"
+                    if environment_zone != "ruins"
+                    else "shore_rustle"
+                )
+                self._play(
+                    self.environment_channel,
+                    cue,
+                    0.26,
+                    self._ambient_mixer_volume,
+                )
+                self.day_cue_timer = self.environment_random.uniform(14.0, 26.0)
 
         if nighttime and environment_zone is not None:
             self.environment_cue_timer -= delta_time

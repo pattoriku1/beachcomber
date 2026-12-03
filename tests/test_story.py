@@ -274,6 +274,73 @@ class StoryJournalTests(unittest.TestCase):
             self.assertNotIn("Expedition Key", rendered_text)
             self.assertIn("Unidentified artifact 2", rendered_text)
 
+    def test_sealed_door_and_story_resolution_persist_and_unlock_collision(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            save_path = Path(temp_dir) / "story.json"
+            journal = StoryJournal(save_path)
+            self.assertFalse(journal.sealed_door_opened)
+            self.assertFalse(journal.story_resolved)
+
+            self.assertTrue(journal.open_sealed_door())
+            self.assertFalse(journal.open_sealed_door())
+            self.assertTrue(journal.resolve_story())
+            self.assertFalse(journal.resolve_story())
+
+            reloaded = StoryJournal(save_path)
+            self.assertTrue(reloaded.sealed_door_opened)
+            self.assertTrue(reloaded.story_resolved)
+
+            from game.narrative import npc_dialogue_for
+            from game.player import Player
+            from game.world import BeachWorld
+
+            elias_lines = npc_dialogue_for("old_fisherman", reloaded)
+            self.assertIn("lighter", elias_lines[0])
+
+            world = BeachWorld(Player().rect)
+            world.set_unlocked_locations({"sealed_passage"})
+            closed_solids = len(world.solid_rects)
+            world.set_sealed_door_opened(True)
+            self.assertLess(len(world.solid_rects), closed_solids)
+
+            reloaded.reset()
+            self.assertFalse(reloaded.sealed_door_opened)
+            self.assertFalse(reloaded.story_resolved)
+
+    def test_weather_cycle_and_intro_screen_render(self):
+        from game.day_night import DayNightCycle
+        from game.effects import EnvironmentEffects
+        from game.menus import draw_intro_screen
+        from game.ui import get_game_font
+
+        pygame.init()
+        try:
+            cycle = DayNightCycle(start_hour=10)
+            self.assertEqual(cycle.weather, "clear")
+            cycle.advance(96.0)
+            self.assertEqual(cycle.weather, "clear")
+            self.assertEqual(cycle.weather_label, "Sunny")
+
+            screen = pygame.Surface((1280, 720), pygame.SRCALPHA)
+            effects = EnvironmentEffects(2560, 2600)
+            effects.spawn_dig_burst((300, 300))
+            effects.spawn_discovery_burst((300, 300))
+            effects.update(0.1)
+            effects.draw_weather(screen, "rain", enabled=True)
+
+            draw_intro_screen(
+                screen,
+                get_game_font(28),
+                get_game_font(23),
+                get_game_font(42, bold=True),
+                1.2,
+                2.6,
+            )
+        finally:
+            pygame.quit()
+
 
 if __name__ == "__main__":
     unittest.main()

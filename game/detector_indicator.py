@@ -19,6 +19,7 @@ def draw_proximity_indicator(
     nearest_distance,
     detection_range,
     elapsed,
+    target_world_position=None,
 ):
     """Draw a pulsing, high-contrast ground ring separate from the carried tool."""
     if detection_range <= 0:

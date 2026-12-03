@@ -6,6 +6,7 @@ import pygame
 
 from game import settings
 from game.narrative import STORY_NPCS
+from game.ui import get_game_font, get_scratch_surface
 
 
 def marketplace_services_available(phase):
@@ -46,7 +47,7 @@ class Shopkeeper:
             38,
             54,
         )
-        self.name_font = pygame.font.Font(None, 16)
+        self.name_font = get_game_font(16)
 
     def update(self, delta_time):
         self.elapsed += max(0, delta_time)
@@ -56,7 +57,7 @@ class Shopkeeper:
         if screen_rect.size == self.rect.size:
             self._draw_shape(screen, screen_rect)
         else:
-            actor_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+            actor_surface = get_scratch_surface(self.rect.size)
             self._draw_shape(actor_surface, actor_surface.get_rect())
             scaled_surface = pygame.transform.scale(
                 actor_surface,
@@ -248,7 +249,7 @@ class StoryNPC(Shopkeeper):
         self.phase = phase
         self.elapsed = 0.0
         self.rect = pygame.Rect(*definition.position, 38, 54)
-        self.name_font = pygame.font.Font(None, 16)
+        self.name_font = get_game_font(16)
 
     def _draw_shape(self, screen, rect):
         super()._draw_shape(screen, rect)

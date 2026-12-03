@@ -1,5 +1,7 @@
 """Application setup and main loop for Beachcomber."""
 
+import math
+
 import pygame
 
 from game import settings
@@ -30,6 +32,9 @@ from game.hud import (
     draw_customization,
     draw_dialogue_box,
     draw_game_hud,
+    draw_minimap,
+    draw_expanded_map,
+    draw_mission_tracker,
     draw_story_journal,
     draw_shop,
     draw_treasure_exchange,
@@ -55,6 +60,7 @@ from game.menus import (
     RESULT_OPTIONS,
     SETTINGS_OPTIONS,
     draw_main_menu,
+    draw_intro_screen,
     draw_new_game_confirmation,
     draw_pause_menu,
     draw_results_screen,
@@ -66,7 +72,11 @@ from game.menus import (
     settings_button_rects,
     settings_slider_rects,
 )
-from game.narrative import DialogueSession, npc_dialogue_for
+from game.narrative import (
+    DialogueSession,
+    STORY_EPILOGUE_PAGES,
+    npc_dialogue_for,
+)
 from game.npcs import (
     ShopkeeperManager,
     StoryNPCManager,
@@ -88,41 +98,9 @@ from game.treasure import (
     TreasureField,
 )
 from game.upgrades import UPGRADE_CATALOG, UpgradeManager
-from game.ui import button_at, draw_beach_cursor
+from game.ui import button_at, draw_beach_cursor, get_game_font
 from game.wildlife import BeachWildlife
 from game.world import BeachWorld
-
-
-def draw_beach(screen):
-    """Draw a screen-sized beach beside the ocean."""
-    screen.fill(settings.SAND_COLOR)
-    shoreline_x = round(screen.get_width() * 0.7)
-    pygame.draw.rect(
-        screen,
-        settings.OCEAN_COLOR,
-        (
-            shoreline_x,
-            0,
-            screen.get_width() - shoreline_x,
-            screen.get_height(),
-        ),
-    )
-    pygame.draw.rect(
-        screen,
-        settings.SHALLOW_WATER_COLOR,
-        (
-            shoreline_x - 16,
-            0,
-            24,
-            screen.get_height(),
-        ),
-    )
-    for y in range(24, screen.get_height(), 84):
-        pygame.draw.ellipse(
-            screen,
-            settings.FOAM_COLOR,
-            (shoreline_x - 4, y, 8, 24),
-        )
 
 
 def run():
@@ -138,9 +116,9 @@ def run():
     pygame.mouse.set_visible(False)
     pygame.display.set_caption(settings.WINDOW_TITLE)
     clock = pygame.time.Clock()
-    font = pygame.font.Font(None, 28)
-    small_font = pygame.font.Font(None, 23)
-    title_font = pygame.font.Font(None, 42)
+    font = get_game_font(28)
+    small_font = get_game_font(23)
+    title_font = get_game_font(42, bold=True)
     collection = CollectionBook()
     house_progress = HouseProgress()
     story_journal = StoryJournal()
@@ -213,16 +191,24 @@ def run():
     dig_progress = 0
     dig_attempted = False
     elapsed = 0
+    intro_duration = 2.6
+    intro_elapsed = 0.0
     mouse_position = None
     mouse_down_position = None
     click_feedback_position = None
     click_feedback_until = 0
     collision_debug = False
+    expanded_map = False
+    minimap_visible = True
+    explored_map_cells = set()
     active_dialogue = None
     defeat_animation_timer = 0.0
     defeating_monster = None
     sleep_transition_phase = None
     sleep_transition_elapsed = 0.0
+    footprint_timer = 0.0
+    footprint_side = 1
+    dig_particle_timer = 0.0
     running = True
 
     def begin_session():
@@ -312,6 +298,7 @@ def run():
 
     def activate_new_game_confirmation(index):
         nonlocal app_state, selected_new_game_confirmation_index
+        nonlocal active_dialogue, message, message_color, message_timer
         selected_new_game_confirmation_index = index
         if NEW_GAME_CONFIRMATION_OPTIONS[index] == "Cancel":
             app_state = "menu"
@@ -325,6 +312,20 @@ def run():
         day_night.reset(settings.IN_GAME_START_HOUR)
         synchronize_location_access()
         begin_session()
+        house.enter(player)
+        app_state = "house"
+        active_dialogue = DialogueSession(
+            "Storm-washed note",
+            (
+                "If you are reading this, the lighthouse light went out before dawn.",
+                "Find the brass mechanism by the western pier. It belongs in the lighthouse wheel.",
+                "Leave through the cottage door. Follow the shore, and do not trust the sand after dark.",
+                "Your first objective: reach the beach and use the metal detector.",
+            ),
+        )
+        message = "NEW OBJECTIVE: Reach the beach and search with the detector"
+        message_color = settings.RARITY_COLORS["Uncommon"]
+        message_timer = 8.0
 
     def begin_defeat_animation(monster):
         nonlocal app_state, defeat_animation_timer, defeating_monster
@@ -620,6 +621,7 @@ def run():
 
     def synchronize_location_access():
         world.set_unlocked_locations(story_journal.unlocked_location_ids)
+        world.set_sealed_door_opened(story_journal.sealed_door_opened)
         night_monster.solid_rects = world.solid_rects
         sand_snake.solid_rects = world.solid_rects
 
@@ -647,6 +649,13 @@ def run():
     while running:
         delta_time = clock.tick(settings.FPS) / 1000
         elapsed += delta_time
+        if player is not None and not house.inside:
+            cell_x = max(0, min(15, int(player.collision_rect.centerx / 160)))
+            cell_y = max(0, min(15, int(player.collision_rect.centery / 160)))
+            for y_offset in (-1, 0, 1):
+                for x_offset in (-1, 0, 1):
+                    explored_map_cells.add((cell_x + x_offset, cell_y + y_offset))
+
         detector_active = False
         digging_active = False
         player_moving = False
@@ -655,8 +664,20 @@ def run():
         sand_snake_position = None
         shadow_monster_position = None
         player_world_position = None
+        if app_state == "menu" and intro_elapsed < intro_duration:
+            intro_elapsed += delta_time
+        if player is None:
+            camera.offset.update(
+                580 + (math.sin(elapsed * 0.14) + 1) * 160,
+                390,
+            )
+            camera.initialized = True
         effects.update(delta_time)
+        world.update_footprints(delta_time)
         house.update(delta_time)
+        if active_dialogue is not None:
+            active_dialogue.update(delta_time)
+
         if app_state in ("playing", "house"):
             dawn_crossed = False
             if active_dialogue is None:
@@ -669,6 +690,13 @@ def run():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+                continue
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
+                if app_state == "playing":
+                    expanded_map = True
+                continue
+            if event.type == pygame.KEYUP and event.key == pygame.K_TAB:
+                expanded_map = False
                 continue
             if event.type == pygame.MOUSEMOTION:
                 mouse_position = event.pos
@@ -688,6 +716,9 @@ def run():
                             persist=False,
                         )
                 continue
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                if app_state == "menu" and intro_elapsed < intro_duration:
+                    intro_elapsed = intro_duration
             if event.type == pygame.MOUSEBUTTONDOWN:
                 mouse_position = event.pos
                 if event.button == 1:
@@ -943,18 +974,27 @@ def run():
 
             if event.key == pygame.K_F3:
                 collision_debug = not collision_debug
+            elif event.key == pygame.K_m:
+                minimap_visible = not minimap_visible
             elif app_state == "menu":
-                if event.key in (pygame.K_UP, pygame.K_DOWN):
-                    direction = 1 if event.key == pygame.K_DOWN else -1
+                if event.key == pygame.K_UP:
                     selected_menu_index = (
-                        selected_menu_index + direction
+                        selected_menu_index - 1
+                    ) % len(MENU_OPTIONS)
+                elif event.key == pygame.K_DOWN:
+                    selected_menu_index = (
+                        selected_menu_index + 1
                     ) % len(MENU_OPTIONS)
                 elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     activate_menu_option(selected_menu_index)
             elif app_state == "new_game_confirmation":
                 if event.key == pygame.K_ESCAPE:
                     activate_new_game_confirmation(1)
-                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                elif event.key == pygame.K_UP:
+                    selected_new_game_confirmation_index = (
+                        selected_new_game_confirmation_index - 1
+                    ) % len(NEW_GAME_CONFIRMATION_OPTIONS)
+                elif event.key == pygame.K_DOWN:
                     selected_new_game_confirmation_index = (
                         selected_new_game_confirmation_index + 1
                     ) % len(NEW_GAME_CONFIRMATION_OPTIONS)
@@ -965,9 +1005,9 @@ def run():
             elif app_state == "sleep_confirmation":
                 if event.key == pygame.K_ESCAPE:
                     activate_sleep_option(1)
-                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                elif event.key == pygame.K_UP:
                     selected_sleep_option_index = (
-                        selected_sleep_option_index + 1
+                        selected_sleep_option_index - 1
                     ) % len(SLEEP_OPTIONS)
                 elif event.key in (
                     pygame.K_RETURN,
@@ -1072,6 +1112,21 @@ def run():
                                 f"Record: {record.title}",
                                 (record.text,),
                             )
+                            dig_progress = 0
+                            dig_attempted = False
+                        elif world.near_sealed_door(player.collision_rect):
+                            if story_journal.open_sealed_door():
+                                synchronize_location_access()
+                                audio.play_discovery()
+                                effects.spawn_discovery_burst(
+                                    player.collision_rect.center
+                                )
+                                story_notification_queue.append(
+                                    "The Expedition Key turns—the Sealed Door grinds open!"
+                                )
+                                message = "The Sealed Passage stands open."
+                                message_color = settings.RARITY_COLORS["Legendary"]
+                                message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
                             dig_progress = 0
                             dig_attempted = False
                         elif npc is not None:
@@ -1263,6 +1318,14 @@ def run():
                 action,
             )
             player_moving = player.position != previous_player_position
+            if player_moving:
+                footprint_timer += delta_time
+                if footprint_timer >= 0.24:
+                    footprint_timer = 0.0
+                    footprint_side *= -1
+                    world.add_footprint(player.collision_rect.midbottom, footprint_side)
+            else:
+                footprint_timer = 0.16
             camera.follow(player.rect, delta_time, world.bounds)
             for location in HIDDEN_LOCATIONS:
                 if (
@@ -1305,6 +1368,10 @@ def run():
                     dig_attempted = True
                 else:
                     dig_progress += delta_time
+                    dig_particle_timer += delta_time
+                    if dig_particle_timer >= 0.18:
+                        dig_particle_timer = 0.0
+                        effects.spawn_dig_burst(player.collision_rect.midbottom)
                     dig_time = progression.current_upgrade("shovel").value
                     if dig_progress >= dig_time:
                         collected_treasure = treasures.dig(
@@ -1312,6 +1379,7 @@ def run():
                         )
                         if collected_treasure is not None:
                             audio.play_discovery()
+                            effects.spawn_discovery_burst(player.collision_rect.center)
                             definition = collected_treasure.definition
                             session.record_treasure(collected_treasure)
                             if definition.story_artifact:
@@ -1342,6 +1410,17 @@ def run():
                                     )
                                     story_journal.refresh_location_unlocks()
                                     synchronize_location_access()
+                                    if (
+                                        story_journal.is_story_ready_to_resolve
+                                        and story_journal.resolve_story()
+                                    ):
+                                        active_dialogue = DialogueSession(
+                                            "The Sealed Sanctum",
+                                            STORY_EPILOGUE_PAGES,
+                                        )
+                                        story_notification_queue.append(
+                                            "Truth uncovered: The Island That Swallowed Its Past is resolved."
+                                        )
                                     if (
                                         definition.index
                                         == EXPEDITION_KEY_INDEX
@@ -1382,6 +1461,17 @@ def run():
                                 )
                                 story_journal.refresh_location_unlocks()
                                 synchronize_location_access()
+                                if (
+                                    story_journal.is_story_ready_to_resolve
+                                    and story_journal.resolve_story()
+                                ):
+                                    active_dialogue = DialogueSession(
+                                        "The Sealed Sanctum",
+                                        STORY_EPILOGUE_PAGES,
+                                    )
+                                    story_notification_queue.append(
+                                        "Truth uncovered: The Island That Swallowed Its Past is resolved."
+                                    )
                                 previous_indexes = (
                                     collection.discovered_indexes
                                 )
@@ -1533,12 +1623,13 @@ def run():
         story_npcs.update(delta_time)
 
         nearest_distance = None
+        nearest_position = None
         watch_distance = None
         if player is not None and treasures is not None:
-            nearest_distance = treasures.nearest_distance(
+            nearest_position = treasures.nearest_position(
                 player.collision_rect.center
             )
-            watch_distance = treasures.watch_distance(
+            nearest_distance = treasures.nearest_distance(
                 player.collision_rect.center
             )
         detection_range = progression.current_upgrade("detector").value
@@ -1567,6 +1658,7 @@ def run():
                 and watch_distance <= detection_range
             ),
             environment_zone=mystery_environment_zone(),
+            weather=day_night.weather,
         )
 
         if app_state in ("playing", "house"):
@@ -1664,6 +1756,7 @@ def run():
                     nearest_distance,
                     detection_range,
                     elapsed,
+                    nearest_position,
                 )
             day_night.draw_lighting(
                 screen,
@@ -1693,6 +1786,7 @@ def run():
             )
             if day_night.is_night:
                 effects.draw_night_fireflies(screen, camera)
+            effects.draw_weather(screen, day_night.weather, particles_enabled)
             world.draw_marketplace_lanterns(screen, camera)
             night_monster.draw_warning(screen, small_font)
             sand_snake.draw_warning(screen, small_font)
@@ -1770,13 +1864,40 @@ def run():
                     player.collision_rect
                 ),
                 compass_bearing=compass_bearing,
+                weather=day_night.weather,
             )
+            mission = story_journal.current_milestone
+            mission_objectives = {
+                "arrival": "Search the beach for the Captain's Stopped Watch.",
+                "memories": "Find the Message Bottle along the shore.",
+                "expedition": "Search the old settlement for the missing expedition.",
+                "secret": "Follow the sextant bearing beyond the known coast.",
+                "truth": "Find the Buried Chart and uncover the island's secret.",
+            }
+            if mission is not None:
+                clues = story_journal.clues_for_milestone(mission.id)
+                progress = f"{len(clues)}/{len(mission.clue_ids)} clues"
+                draw_mission_tracker(
+                    screen,
+                    mission.title,
+                    mission_objectives.get(mission.id, "Continue exploring the island."),
+                    progress,
+                )
+            if minimap_visible:
+                draw_minimap(
+                    screen,
+                    world.bounds,
+                    player.collision_rect.center,
+                    elapsed,
+                    explored_map_cells,
+                )
             if active_dialogue is not None:
                 draw_dialogue_box(
                     screen,
                     font,
                     small_font,
                     active_dialogue,
+                    elapsed,
                 )
         else:
             world.draw_objects(
@@ -1803,6 +1924,7 @@ def run():
                 len(TREASURE_CATALOG),
                 mouse_position,
                 pressed_position,
+                elapsed=elapsed,
             )
 
         if app_state == "new_game_confirmation":
@@ -1939,12 +2061,30 @@ def run():
             )
             sleep_fade_surface.fill((0, 0, 0, alpha))
             screen.blit(sleep_fade_surface, (0, 0))
+        if app_state == "menu" and intro_elapsed < intro_duration:
+            draw_intro_screen(
+                screen,
+                font,
+                small_font,
+                title_font,
+                intro_elapsed,
+                intro_duration,
+            )
         draw_beach_cursor(
             screen,
             pygame.mouse.get_pos(),
             elapsed,
             mouse_down_position is not None,
         )
+        if expanded_map:
+            draw_expanded_map(
+                screen,
+                world.bounds,
+                player.collision_rect.center,
+                elapsed,
+                explored_map_cells,
+                mission.title if mission is not None else "Explore the island",
+            )
         pygame.display.flip()
 
     house_progress.save_time(day_night.total_game_seconds)

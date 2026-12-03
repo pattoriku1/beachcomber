@@ -6,6 +6,7 @@ import random
 import pygame
 
 from game import settings
+from game.ui import get_scratch_surface
 
 
 class Crab:
@@ -68,7 +69,7 @@ class Crab:
             self._draw_shape(screen, screen_rect)
             return
 
-        actor_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        actor_surface = get_scratch_surface(self.rect.size)
         self._draw_shape(actor_surface, actor_surface.get_rect())
         scaled_surface = pygame.transform.scale(
             actor_surface,
@@ -228,7 +229,7 @@ class Seabird:
             self._draw_shape(screen, screen_rect)
             return
 
-        actor_surface = pygame.Surface(self.rect.size, pygame.SRCALPHA)
+        actor_surface = get_scratch_surface(self.rect.size)
         self._draw_shape(actor_surface, actor_surface.get_rect())
         scaled_surface = pygame.transform.scale(
             actor_surface,

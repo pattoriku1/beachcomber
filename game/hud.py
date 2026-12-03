@@ -20,7 +20,12 @@ from game.treasure_art import draw_treasure_icon
 from game.locations import HIDDEN_LOCATIONS
 from game.narrative import HISTORICAL_RECORDS, MONSTER_LORE_ENTRIES
 from game.story import STORY_MILESTONES, STORY_TITLE
-from game.ui import draw_button
+from game.ui import (
+    draw_button,
+    get_game_font,
+    get_overlay_surface,
+    get_scratch_surface,
+)
 from game.upgrades import UPGRADE_CATALOG
 
 
@@ -134,6 +139,7 @@ def shop_buy_button_rect():
 def exchange_item_rects(stack_count):
     panel = pygame.Rect(64, 32, settings.WINDOW_WIDTH - 128, 656)
     column_width = (panel.width - 72) // 2
+    count = max(0, int(stack_count))
     return tuple(
         pygame.Rect(
             panel.x + 24 + (index % 2) * (column_width + 16),
@@ -141,7 +147,7 @@ def exchange_item_rects(stack_count):
             column_width,
             60,
         )
-        for index in range(stack_count)
+        for index in range(count)
     )
 
 
@@ -250,6 +256,119 @@ def _draw_compass_indicator(screen, small_font, bearing):
     screen.blit(label, label.get_rect(midbottom=(panel.centerx, panel.bottom - 3)))
 
 
+def draw_minimap(screen, world_bounds, player_position, elapsed=0.0, explored_cells=()):
+    """Draw a compact live overview that remains readable on the beach."""
+    if world_bounds is None or player_position is None:
+        return
+
+    panel = pygame.Rect(settings.WINDOW_WIDTH - 202, 16, 186, 166)
+    map_rect = pygame.Rect(panel.x + 14, panel.y + 14, 158, 138)
+    _draw_panel(screen, map_rect.inflate(8, 8))
+    pygame.draw.rect(screen, (4, 7, 8), map_rect)
+
+    explored_set = set(explored_cells)
+    for cell_y in range(16):
+        for cell_x in range(16):
+            if (cell_x, cell_y) not in explored_set:
+                continue
+            cell_width = map_rect.width / 16
+            cell_height = map_rect.height / 16
+            rect = pygame.Rect(
+                round(map_rect.x + cell_x * cell_width),
+                round(map_rect.y + cell_y * cell_height),
+                max(1, round((cell_x + 1) * cell_width) - round(cell_x * cell_width)),
+                max(1, round((cell_y + 1) * cell_height) - round(cell_y * cell_height)),
+            )
+            terrain = (102, 151, 134) if cell_y < 8 else (181, 154, 105)
+            pygame.draw.rect(screen, terrain, rect)
+
+    px = map_rect.x + round((player_position[0] / world_bounds.width) * map_rect.width)
+    py = map_rect.y + round((player_position[1] / world_bounds.height) * map_rect.height)
+    px = max(map_rect.left + 4, min(map_rect.right - 4, px))
+    py = max(map_rect.top + 4, min(map_rect.bottom - 4, py))
+    pulse = round((math.sin(elapsed * 4.2) + 1) * 2)
+    pygame.draw.circle(screen, (255, 246, 197), (px, py), 5 + pulse, 2)
+    pygame.draw.polygon(
+        screen,
+        (255, 202, 92),
+        ((px, py - 7), (px - 5, py + 6), (px + 5, py + 6)),
+    )
+
+    for cell in explored_cells:
+        cell_x = map_rect.x + round((cell[0] / world_bounds.width) * map_rect.width)
+        cell_y = map_rect.y + round((cell[1] / world_bounds.height) * map_rect.height)
+        cell_x = max(map_rect.left + 4, min(map_rect.right - 4, cell_x))
+        cell_y = max(map_rect.top + 4, min(map_rect.bottom - 4, cell_y))
+        pygame.draw.rect(screen, (255, 255, 255, 128), (cell_x - 4, cell_y - 4, 8, 8))
+
+    label = get_game_font(16).render("MAP", True, settings.HUD_TEXT_COLOR)
+    screen.blit(label, (panel.x + 12, panel.y + 14))
+
+
+def draw_expanded_map(screen, world_bounds, player_position, elapsed, explored_cells=(), mission=None):
+    shade = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    shade.fill((8, 18, 24, 92))
+    screen.blit(shade, (0, 0))
+    panel = pygame.Rect(0, 0, 820, 500)
+    panel.center = screen.get_rect().center
+    pygame.draw.rect(screen, (20, 42, 47), panel, border_radius=10)
+    pygame.draw.rect(screen, (238, 218, 169), panel.inflate(-8, -8), 2, border_radius=8)
+    title = get_game_font(30, bold=True).render("Island Map", True, (255, 244, 208))
+    screen.blit(title, (panel.x + 24, panel.y + 18))
+    hint = get_game_font(18).render("Release TAB to close", True, (190, 209, 196))
+    screen.blit(hint, hint.get_rect(topright=(panel.right - 22, panel.y + 24)))
+
+    map_rect = pygame.Rect(panel.x + 24, panel.y + 64, 772, 392)
+    pygame.draw.rect(screen, (4, 7, 8), map_rect, border_radius=4)
+    explored_set = set(explored_cells)
+    for cell_y in range(16):
+        for cell_x in range(16):
+            if (cell_x, cell_y) not in explored_set:
+                continue
+            left = map_rect.x + round(cell_x * map_rect.width / 16)
+            top = map_rect.y + round(cell_y * map_rect.height / 16)
+            right = map_rect.x + round((cell_x + 1) * map_rect.width / 16)
+            bottom = map_rect.y + round((cell_y + 1) * map_rect.height / 16)
+            terrain = (70, 132, 142) if cell_y < 5 else (181, 154, 105) if cell_y < 9 else (94, 145, 91)
+            pygame.draw.rect(screen, terrain, (left, top, right - left + 1, bottom - top + 1))
+
+    px = map_rect.x + round(player_position[0] / world_bounds.width * map_rect.width)
+    py = map_rect.y + round(player_position[1] / world_bounds.height * map_rect.height)
+    px = max(map_rect.left + 5, min(map_rect.right - 5, px))
+    py = max(map_rect.top + 5, min(map_rect.bottom - 5, py))
+    pulse = round((math.sin(elapsed * 5) + 1) * 3)
+    pygame.draw.circle(screen, (255, 239, 172), (px, py), 8 + pulse, 2)
+    pygame.draw.polygon(screen, (255, 196, 74), ((px, py - 9), (px - 7, py + 8), (px + 7, py + 8)))
+
+
+def draw_mission_tracker(screen, mission_name, objective, progress_text=""):
+    if not mission_name:
+        return
+    panel = pygame.Rect(settings.WINDOW_WIDTH - 510, 16, 292, 84)
+    overlay = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
+    overlay.fill((24, 49, 50, 150))
+    screen.blit(overlay, panel)
+    pygame.draw.line(screen, (235, 198, 112), (panel.x, panel.y + 8), (panel.x, panel.bottom - 8), 3)
+    name = get_game_font(18, bold=True).render(mission_name, True, (255, 238, 190))
+    screen.blit(name, (panel.x + 14, panel.y + 8))
+    objective_font = get_game_font(16)
+    words = objective.split()
+    line = ""
+    objective_lines = []
+    for word in words:
+        candidate = f"{line} {word}".strip()
+        if objective_font.size(candidate)[0] > panel.width - 28:
+            objective_lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        objective_lines.append(line)
+    for index, line in enumerate(objective_lines[:2]):
+        text = objective_font.render(line, True, (221, 229, 210))
+        screen.blit(text, (panel.x + 14, panel.y + 32 + index * 17))
+
+
 def draw_game_hud(
     screen,
     font,
@@ -276,68 +395,79 @@ def draw_game_hud(
     nearby_story_npc=None,
     compass_bearing=None,
     nearby_house=False,
+    weather="clear",
 ):
     """Draw survival progress, score, and nearby interaction feedback."""
 
     if time_label is not None:
-        time_panel = pygame.Rect(18, 16, 224, 48)
-        _draw_panel(screen, time_panel)
-        draw_watch_icon(screen, (time_panel.x + 30, time_panel.centery))
+        badge_rect = pygame.Rect(18, 16, 236, 54)
+        _draw_panel(screen, badge_rect)
+        icon_center = (badge_rect.x + 28, badge_rect.centery)
+        if weather in ("rain", "storm"):
+            pygame.draw.ellipse(screen, (118, 138, 162), (icon_center[0] - 11, icon_center[1] - 9, 22, 12))
+            pygame.draw.line(screen, (94, 152, 208), (icon_center[0] - 5, icon_center[1] + 5), (icon_center[0] - 7, icon_center[1] + 10), 2)
+            pygame.draw.line(screen, (94, 152, 208), (icon_center[0] + 3, icon_center[1] + 5), (icon_center[0] + 1, icon_center[1] + 10), 2)
+            weather_text = "Storm" if weather == "storm" else "Rainy"
+        elif marketplace_phase == "night":
+            pygame.draw.circle(screen, (72, 92, 134), icon_center, 11)
+            pygame.draw.circle(screen, (242, 232, 178), (icon_center[0] - 2, icon_center[1] - 1), 8)
+            pygame.draw.circle(screen, (72, 92, 134), (icon_center[0] + 3, icon_center[1] - 3), 7)
+            weather_text = "Night"
+        elif marketplace_phase == "evening":
+            pygame.draw.circle(screen, (238, 138, 72), icon_center, 10)
+            pygame.draw.circle(screen, (255, 208, 118), icon_center, 6)
+            weather_text = "Sunset"
+        else:
+            draw_watch_icon(screen, icon_center)
+            weather_text = "Sunny"
+
         time_text = font.render(
             f"Time: {time_label}",
             True,
             settings.HUD_TEXT_COLOR,
         )
-        screen.blit(time_text, (time_panel.x + 54, time_panel.y + 11))
+        screen.blit(time_text, (badge_rect.x + 52, badge_rect.y + 8))
+        small_hud_font = get_game_font(19)
+        sub_surface = small_hud_font.render(
+            f"Day {days_survived + 1}  •  {weather_text}",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(sub_surface, (badge_rect.x + 52, badge_rect.y + 30))
 
     if compass_bearing is not None:
         _draw_compass_indicator(screen, font, compass_bearing)
 
     stats_height = 234 if nearby_bonfire is not None else 204
-    stats_panel = pygame.Rect(settings.WINDOW_WIDTH - 286, 16, 270, stats_height)
+    stats_panel = pygame.Rect(settings.WINDOW_WIDTH - 286, 188, 270, stats_height)
     _draw_panel(screen, stats_panel)
 
     coin_x = stats_panel.x + 16
-    pygame.draw.rect(screen, (185, 122, 34), (coin_x, 32, 18, 18))
-    pygame.draw.rect(screen, (244, 194, 80), (coin_x + 3, 35, 12, 12))
-    pygame.draw.rect(screen, (255, 232, 153), (coin_x + 5, 37, 4, 4))
+    coin_y = stats_panel.y + 16
+    pygame.draw.rect(screen, (185, 122, 34), (coin_x, coin_y, 18, 18))
+    pygame.draw.rect(screen, (244, 194, 80), (coin_x + 3, coin_y + 3, 12, 12))
+    pygame.draw.rect(screen, (255, 232, 153), (coin_x + 5, coin_y + 5, 4, 4))
 
     coin_text = font.render(f"Coins: {coins}", True, settings.HUD_TEXT_COLOR)
-    screen.blit(coin_text, (coin_x + 28, 28))
+    screen.blit(coin_text, (coin_x + 28, coin_y - 4))
 
-    found_text = font.render(
-        f"Found: {total_collected}",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(found_text, (stats_panel.x + 16, 58))
+    found_text = font.render(f"Found: {total_collected}", True, settings.HUD_TEXT_COLOR)
+    screen.blit(found_text, (stats_panel.x + 16, stats_panel.y + 42))
 
-    index_text = font.render(
-        f"Index: {unique_discovered}/{total_items}",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(index_text, (stats_panel.x + 16, 88))
+    index_text = font.render(f"Index: {unique_discovered}/{total_items}", True, settings.HUD_TEXT_COLOR)
+    screen.blit(index_text, (stats_panel.x + 16, stats_panel.y + 72))
 
-    backpack_text = font.render(
-        f"Bag: {carried_count}/{carry_capacity}",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
+    backpack_text = font.render(f"Bag: {carried_count}/{carry_capacity}", True, settings.HUD_TEXT_COLOR)
     draw_item_icon(
         screen,
         "backpack",
-        (stats_panel.x + 27, 128),
+        (stats_panel.x + 27, stats_panel.y + 112),
         size=22,
     )
-    screen.blit(backpack_text, (stats_panel.x + 44, 118))
+    screen.blit(backpack_text, (stats_panel.x + 44, stats_panel.y + 102))
 
-    days_text = font.render(
-        f"Days Survived: {days_survived}",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(days_text, (stats_panel.x + 16, 148))
+    days_text = font.render(f"Days Survived: {days_survived}", True, settings.HUD_TEXT_COLOR)
+    screen.blit(days_text, (stats_panel.x + 16, stats_panel.y + 132))
     wood_text = font.render(
         f"Driftwood: {driftwood}",
         True,
@@ -346,10 +476,10 @@ def draw_game_hud(
     draw_item_icon(
         screen,
         "bonfire",
-        (stats_panel.x + 27, 188),
+        (stats_panel.x + 27, stats_panel.y + 172),
         size=22,
     )
-    screen.blit(wood_text, (stats_panel.x + 44, 178))
+    screen.blit(wood_text, (stats_panel.x + 44, stats_panel.y + 162))
 
     if nearby_bonfire is not None:
         fire_label = (
@@ -365,7 +495,7 @@ def draw_game_hud(
             else settings.HUD_TEXT_COLOR
         )
         fire_text = font.render(fire_label, True, fire_color)
-        screen.blit(fire_text, (stats_panel.x + 16, 208))
+        screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 192))
 
     hint = font.render(
         "ESC: Pause  |  I: Index  |  J: Journal  |  E: Gather / Interact  |  B: Bonfire  |  SPACE: Dig",
@@ -498,7 +628,7 @@ def _draw_wrapped_text(screen, font, text, color, x, y, max_width):
         screen.blit(font.render(line, True, color), (x, y))
 
 
-def draw_dialogue_box(screen, font, small_font, dialogue):
+def draw_dialogue_box(screen, font, small_font, dialogue, elapsed=0.0):
     """Draw one active conversation page over the lower gameplay area."""
     panel = pygame.Rect(64, 472, settings.WINDOW_WIDTH - 128, 188)
     _draw_panel(screen, panel)
@@ -515,10 +645,11 @@ def draw_dialogue_box(screen, font, small_font, dialogue):
         page_label.get_rect(topright=(panel.right - 24, panel.y + 20)),
     )
 
+    visible_text = getattr(dialogue, "visible_text", dialogue.text)
     _draw_wrapped_text(
         screen,
         small_font,
-        dialogue.text,
+        visible_text,
         settings.HUD_TEXT_COLOR,
         panel.x + 24,
         panel.y + 56,
@@ -539,6 +670,16 @@ def draw_dialogue_box(screen, font, small_font, dialogue):
         controls_label.get_rect(bottomright=(panel.right - 24, panel.bottom - 12)),
     )
 
+    if getattr(dialogue, "typing_complete", True):
+        marker_alpha = 165 + round((math.sin(elapsed * 5) + 1) * 45)
+        marker = pygame.Surface((12, 12), pygame.SRCALPHA)
+        pygame.draw.polygon(
+            marker,
+            (255, 230, 164, marker_alpha),
+            ((2, 3), (10, 6), (2, 9)),
+        )
+        screen.blit(marker, (panel.right - 38, panel.bottom - 46))
+
 
 def draw_collection_index(
     screen,
@@ -551,7 +692,7 @@ def draw_collection_index(
     pressed_position=None,
 ):
     """Draw a mouse- and keyboard-browseable collection book."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -734,7 +875,7 @@ def draw_story_journal(
     selected_tab="STORY",
 ):
     """Draw one focused journal section without revealing locked discoveries."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -996,7 +1137,7 @@ def _draw_journal_records(screen, small_font, content, journal):
         settings.HUD_TEXT_COLOR,
     )
     screen.blit(heading, (content.x + 4, content.y - 22))
-    record_font = pygame.font.Font(None, 20)
+    record_font = get_game_font(20)
     row_height = 60
     gap = 3
     for index, record in enumerate(HISTORICAL_RECORDS):
@@ -1179,7 +1320,7 @@ def draw_treasure_exchange(
     pressed_position=None,
 ):
     """Draw the sellable backpack inventory and individual/Sell All actions."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -1302,7 +1443,7 @@ def draw_shop(
     pressed_position=None,
 ):
     """Draw the supply shop upgrades and purchase feedback."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -1437,7 +1578,7 @@ def draw_customization(
     pressed_position=None,
 ):
     """Draw the wardrobe, live preview, and mouse/keyboard actions."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -1527,9 +1668,8 @@ def draw_customization(
 
     preview_cosmetics = wardrobe.equipped.copy()
     preview_cosmetics[category] = selected_item.item_id
-    character_surface = pygame.Surface(
-        (settings.PLAYER_WIDTH, settings.PLAYER_HEIGHT),
-        pygame.SRCALPHA,
+    character_surface = get_scratch_surface(
+        (settings.PLAYER_WIDTH, settings.PLAYER_HEIGHT)
     )
     draw_character(character_surface, character_surface.get_rect(), preview_cosmetics)
     enlarged_character = pygame.transform.scale(character_surface, (152, 216))
