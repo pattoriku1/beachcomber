@@ -143,3 +143,22 @@ AI contributors must read `AGENTS.md` and follow it. Before finishing, append a 
 
 **Files changed:**
 - `game/hud.py` — Fixed `shop_upgrade_rects()`.
+
+### 2026-12-03 — GitHub Copilot (MAI Code 2 Flash)
+
+**Task:** Polish gameplay HUD map weather and fix shop crashes.
+
+**Files changed:**
+- `game/hud.py` — Improved shop rectangle placement and added coverage for shop-related crashes.
+- `game/app.py` — Minor adjustments for consistency.
+- `tests/test_marketplace.py` — Added shop rectangle coverage.
+- `AI_CONTEXT.md` — Recorded publication state.
+
+**Validation:**
+- Full suite: `python -m unittest discover -s tests` exited successfully.
+- `python main.py` launched successfully and remained running after startup.
+
+**Published state:**
+- Commit: `d7e8cb3` (`Polish gameplay HUD map weather and fix shop crashes`).
+- Branch: `feature/visual-life-story-overhaul`.
+- Pushed successfully to `origin/feature/visual-life-story-overhaul`.
