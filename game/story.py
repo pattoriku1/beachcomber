@@ -166,6 +166,8 @@ class StoryJournal:
         self.discovered_location_clues = {}
         self.discovered_records = {}
         self.discovered_special_artifacts = {}
+        self.sealed_door_opened = False
+        self.story_resolved = False
         self._load()
         self.refresh_location_unlocks()
 
@@ -379,6 +381,29 @@ class StoryJournal:
         self.save()
         return tuple(discoveries)
 
+    @property
+    def is_story_ready_to_resolve(self):
+        return (
+            self.is_milestone_complete("truth")
+            and self.has_found_artifact(ANCIENT_RELIC_INDEX)
+        )
+
+    def open_sealed_door(self):
+        """Record that the Expedition Key has unsealed the stone doorway."""
+        if self.sealed_door_opened:
+            return False
+        self.sealed_door_opened = True
+        self.save()
+        return True
+
+    def resolve_story(self):
+        """Mark the island's main mystery as resolved."""
+        if self.story_resolved:
+            return False
+        self.story_resolved = True
+        self.save()
+        return True
+
     def reset(self):
         """Clear all saved story, clue, record, and location discoveries."""
         self.found_artifacts = {}
@@ -388,6 +413,8 @@ class StoryJournal:
         self.discovered_location_clues = {}
         self.discovered_records = {}
         self.discovered_special_artifacts = {}
+        self.sealed_door_opened = False
+        self.story_resolved = False
         self.save()
 
     def save(self):
@@ -412,6 +439,8 @@ class StoryJournal:
                     self.discovered_special_artifacts.items()
                 )
             },
+            "sealed_door_opened": self.sealed_door_opened,
+            "story_resolved": self.story_resolved,
         }
         temporary_path = self.save_path.with_suffix(
             self.save_path.suffix + ".tmp"
@@ -583,6 +612,13 @@ class StoryJournal:
                     "The story journal save file has invalid historical records."
                 )
             self.discovered_records[record_id] = day
+
+        sealed_door_opened = save_data.get("sealed_door_opened", False)
+        story_resolved = save_data.get("story_resolved", False)
+        if type(sealed_door_opened) is not bool or type(story_resolved) is not bool:
+            raise ValueError("The story journal save file has invalid flags.")
+        self.sealed_door_opened = sealed_door_opened
+        self.story_resolved = story_resolved
 
         for milestone_index in range(len(STORY_MILESTONES)):
             if any(

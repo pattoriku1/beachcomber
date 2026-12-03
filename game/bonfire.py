@@ -74,6 +74,12 @@ class Bonfire:
                 ((22, 33), (23, 23), (28, 16), (31, 26), (30, 34)),
             )
             pygame.draw.ellipse(sprite, (255, 225, 141, 215), (25, 24, 5, 9))
+            for ember_index in range(4):
+                ember_cycle = (self.elapsed * 0.9 + ember_index * 0.27) % 1.0
+                ember_x = 26 + round(math.sin(self.elapsed * 4.2 + ember_index * 2.1) * 7)
+                ember_y = round(26 - ember_cycle * 24)
+                ember_color = (255, 212, 108) if ember_index % 2 == 0 else (255, 142, 68)
+                pygame.draw.rect(sprite, ember_color, (ember_x, ember_y, 2, 2))
         else:
             pygame.draw.line(sprite, (82, 72, 62), (10, 34), (40, 30), 7)
             pygame.draw.line(sprite, (106, 88, 69), (12, 30), (39, 36), 6)

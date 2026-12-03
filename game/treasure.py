@@ -289,6 +289,13 @@ class TreasureField:
         self.treasures.append(treasure)
         return treasure
 
+    def nearest_position(self, player_position):
+        """Return the world position of the closest buried treasure."""
+        treasure = self.nearest_treasure(player_position)
+        if treasure is None:
+            return None
+        return treasure.position
+
     def nearest_distance(self, player_position):
         """Return the closest buried treasure distance in world units."""
         treasure = self.nearest_treasure(player_position)

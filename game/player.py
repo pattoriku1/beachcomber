@@ -7,6 +7,7 @@ import pygame
 from game import settings
 from game.animation import AnimationController
 from game.character_art import draw_character
+from game.ui import get_scratch_surface
 
 
 class Player:
@@ -142,9 +143,8 @@ class Player:
         )
         if self.hit_timer > 0:
             scale = target_rect.width / settings.PLAYER_WIDTH
-            reaction = pygame.Surface(
-                (target_rect.width + 12, target_rect.height + 12),
-                pygame.SRCALPHA,
+            reaction = get_scratch_surface(
+                (target_rect.width + 12, target_rect.height + 12)
             )
             alpha = round(190 * self.hit_timer / self.HIT_REACTION_SECONDS)
             pygame.draw.ellipse(

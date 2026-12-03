@@ -6,6 +6,70 @@ import pygame
 
 from game import settings
 
+_FONT_CACHE = {}
+_OVERLAY_CACHE = {}
+_SCRATCH_CACHE = {}
+_PREFERRED_FONTS = (
+    "Trebuchet MS",
+    "Georgia",
+    "Verdana",
+    "DejaVu Sans",
+    "Liberation Sans",
+)
+
+
+def get_game_font(size, bold=False):
+    """Return a cached coastal-styled font with safe fallback."""
+    if not pygame.font.get_init():
+        pygame.font.init()
+    key = (int(size), bool(bold))
+    cached = _FONT_CACHE.get(key)
+    if cached is not None:
+        try:
+            cached.size("")
+            return cached
+        except pygame.error:
+            _FONT_CACHE.clear()
+
+    font = None
+    try:
+        scaled = max(10, round(size * 0.74))
+        font = pygame.font.SysFont(list(_PREFERRED_FONTS), scaled, bold=bold)
+    except pygame.error:
+        font = None
+    if font is None:
+        font = pygame.font.Font(None, size)
+    _FONT_CACHE[key] = font
+    return font
+
+
+def get_overlay_surface(size, fill_color=None):
+    """Return a cached full-screen SRCALPHA surface, optionally filled."""
+    key = tuple(size)
+    surface = _OVERLAY_CACHE.get(key)
+    if surface is None:
+        if len(_OVERLAY_CACHE) >= 4:
+            _OVERLAY_CACHE.clear()
+        surface = pygame.Surface(key, pygame.SRCALPHA)
+        _OVERLAY_CACHE[key] = surface
+    if fill_color is not None:
+        surface.fill(fill_color)
+    return surface
+
+
+def get_scratch_surface(size):
+    """Return a cleared cached SRCALPHA surface for actor/icon scaling."""
+    key = tuple(size)
+    surface = _SCRATCH_CACHE.get(key)
+    if surface is None:
+        if len(_SCRATCH_CACHE) >= 16:
+            _SCRATCH_CACHE.clear()
+        surface = pygame.Surface(key, pygame.SRCALPHA)
+        _SCRATCH_CACHE[key] = surface
+    else:
+        surface.fill((0, 0, 0, 0))
+    return surface
+
 
 def draw_button(
     screen,

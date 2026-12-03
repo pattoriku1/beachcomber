@@ -1,9 +1,11 @@
 """Main menu, pause menu, and end-of-session screens."""
 
+import math
+
 import pygame
 
 from game import settings
-from game.ui import draw_button
+from game.ui import draw_button, get_overlay_surface
 
 
 MENU_OPTIONS = (
@@ -34,9 +36,9 @@ SETTINGS_OPTIONS = (
 
 
 def main_menu_button_rects():
-    panel = pygame.Rect(370, 48, 540, 624)
+    panel = pygame.Rect(380, 42, 520, 636)
     return tuple(
-        pygame.Rect(panel.x + 68, panel.y + 136 + index * 62, 404, 54)
+        pygame.Rect(panel.x + 68, panel.y + 168 + index * 58, 384, 50)
         for index in range(len(MENU_OPTIONS))
     )
 
@@ -89,11 +91,167 @@ def settings_slider_rects():
 def _draw_panel(screen, rect):
     pygame.draw.rect(
         screen,
-        settings.HUD_PANEL_SHADOW_COLOR,
-        rect.move(4, 4),
+        (94, 70, 44),
+        rect.move(5, 5),
+        border_radius=8,
     )
-    pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, rect)
-    pygame.draw.rect(screen, settings.HUD_PANEL_COLOR, rect.inflate(-6, -6))
+    pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, rect, border_radius=6)
+    pygame.draw.rect(
+        screen,
+        settings.HUD_PANEL_COLOR,
+        rect.inflate(-6, -6),
+        border_radius=4,
+    )
+    pygame.draw.rect(
+        screen,
+        (225, 198, 146),
+        rect.inflate(-14, -14),
+        1,
+        border_radius=3,
+    )
+    for corner in (
+        (rect.x + 12, rect.y + 12),
+        (rect.right - 12, rect.y + 12),
+        (rect.x + 12, rect.bottom - 12),
+        (rect.right - 12, rect.bottom - 12),
+    ):
+        pygame.draw.circle(screen, (186, 141, 69), corner, 3)
+        pygame.draw.circle(screen, (242, 211, 129), (corner[0] - 1, corner[1] - 1), 1)
+
+
+def draw_beachcomber_logo(screen, center_x, top_y, title_font, elapsed=0.0):
+    """Draw a layered coastal crest and driftwood title banner."""
+    crest_center = (center_x, top_y + 24)
+    pygame.draw.circle(screen, (236, 173, 76), crest_center, 26)
+    pygame.draw.circle(screen, (255, 224, 138), crest_center, 20)
+    for ray_index in range(8):
+        angle = ray_index * (math.pi / 4) + elapsed * 0.25
+        inner = (
+            round(crest_center[0] + math.cos(angle) * 22),
+            round(crest_center[1] + math.sin(angle) * 22),
+        )
+        outer = (
+            round(crest_center[0] + math.cos(angle) * 31),
+            round(crest_center[1] + math.sin(angle) * 31),
+        )
+        pygame.draw.line(screen, (236, 173, 76), inner, outer, 2)
+
+    needle_angle = math.sin(elapsed * 1.4) * 0.18 - math.pi / 2
+    tip = (
+        round(crest_center[0] + math.cos(needle_angle) * 14),
+        round(crest_center[1] + math.sin(needle_angle) * 14),
+    )
+    pygame.draw.line(screen, (147, 74, 53), crest_center, tip, 3)
+    pygame.draw.circle(screen, (95, 65, 42), crest_center, 4)
+
+    banner = pygame.Rect(center_x - 196, top_y + 26, 392, 60)
+    pygame.draw.rect(screen, (88, 59, 36), banner.move(3, 4), border_radius=8)
+    pygame.draw.rect(screen, (120, 81, 47), banner, border_radius=7)
+    pygame.draw.rect(screen, (168, 121, 74), banner.inflate(-6, -6), border_radius=5)
+    pygame.draw.line(
+        screen,
+        (194, 146, 94),
+        (banner.x + 12, banner.y + 8),
+        (banner.right - 12, banner.y + 8),
+        2,
+    )
+    for rivet_x in (banner.x + 14, banner.right - 14):
+        for rivet_y in (banner.y + 14, banner.bottom - 14):
+            pygame.draw.circle(screen, (234, 194, 96), (rivet_x, rivet_y), 3)
+
+    wave_y = banner.bottom - 5
+    for step in range(banner.x + 18, banner.right - 18, 22):
+        bob = round(math.sin(elapsed * 3.0 + step * 0.08) * 1.5)
+        pygame.draw.arc(
+            screen,
+            (111, 190, 182),
+            (step, wave_y + bob - 4, 20, 8),
+            0,
+            math.pi,
+            2,
+        )
+
+    shadow = title_font.render("BEACHCOMBER", True, (68, 43, 27))
+    title = title_font.render("BEACHCOMBER", True, (255, 243, 209))
+    screen.blit(shadow, shadow.get_rect(center=(banner.centerx + 2, banner.centery + 1)))
+    screen.blit(title, title.get_rect(center=(banner.centerx, banner.centery - 1)))
+
+
+def draw_intro_screen(screen, font, small_font, title_font, elapsed, duration):
+    """Draw the animated coastal startup/loading screen."""
+    width, height = screen.get_size()
+    progress = max(0.0, min(1.0, elapsed / max(0.1, duration)))
+    fade_out = 1.0
+    if progress > 0.82:
+        fade_out = max(0.0, 1.0 - (progress - 0.82) / 0.18)
+
+    sky_bands = (
+        (0, 0.25, (20, 44, 62)),
+        (0.25, 0.5, (32, 72, 92)),
+        (0.5, 0.72, (61, 118, 128)),
+        (0.72, 1.0, (190, 152, 108)),
+    )
+    for start_ratio, end_ratio, color in sky_bands:
+        top = round(height * start_ratio)
+        bottom = round(height * end_ratio)
+        pygame.draw.rect(screen, color, (0, top, width, max(1, bottom - top)))
+
+    for star_index in range(18):
+        sx = (star_index * 173 + 57) % width
+        sy = (star_index * 97 + 29) % round(height * 0.48)
+        twinkle = 1 + round((math.sin(elapsed * 3.5 + star_index) + 1) * 0.5)
+        pygame.draw.circle(screen, (255, 242, 205), (sx, sy), twinkle)
+
+    horizon_y = round(height * 0.66)
+    pygame.draw.rect(screen, (38, 109, 130), (0, horizon_y, width, height - horizon_y))
+    for wave_row in range(3):
+        base_y = horizon_y + 18 + wave_row * 34
+        wave_color = (56 + wave_row * 18, 136 + wave_row * 16, 152 + wave_row * 10)
+        points = [(0, height)]
+        for x in range(0, width + 32, 32):
+            y = base_y + round(
+                math.sin(x * 0.015 + elapsed * (1.8 + wave_row * 0.4) + wave_row) * 7
+            )
+            points.append((x, y))
+        points.append((width, height))
+        pygame.draw.polygon(screen, wave_color, points)
+
+    draw_beachcomber_logo(screen, width // 2, round(height * 0.28), title_font, elapsed)
+
+    tagline = font.render(
+        "The Island That Swallowed Its Past",
+        True,
+        (255, 240, 205),
+    )
+    screen.blit(tagline, tagline.get_rect(center=(width // 2, round(height * 0.47))))
+
+    bar_rect = pygame.Rect(width // 2 - 190, round(height * 0.55), 380, 18)
+    pygame.draw.rect(screen, (62, 46, 33), bar_rect, border_radius=9)
+    pygame.draw.rect(screen, (255, 242, 207), bar_rect.inflate(-4, -4), border_radius=7)
+    fill_width = max(8, round((bar_rect.width - 8) * progress))
+    pygame.draw.rect(
+        screen,
+        (76, 166, 154),
+        (bar_rect.x + 4, bar_rect.y + 4, fill_width, bar_rect.height - 8),
+        border_radius=5,
+    )
+
+    stages = (
+        "Charting the shoreline...",
+        "Listening to the tide...",
+        "Packing your metal detector...",
+    )
+    stage_label = stages[min(len(stages) - 1, int(progress * len(stages)))]
+    status = small_font.render(stage_label, True, (255, 242, 207))
+    screen.blit(status, status.get_rect(center=(width // 2, bar_rect.bottom + 24)))
+
+    skip = small_font.render("Press any key or click to continue", True, (226, 218, 194))
+    screen.blit(skip, skip.get_rect(center=(width // 2, height - 34)))
+
+    if fade_out < 1.0:
+        fade = get_overlay_surface((width, height))
+        fade.fill((20, 44, 62, round(255 * (1.0 - fade_out))))
+        screen.blit(fade, (0, 0))
 
 
 def _draw_options(
@@ -128,25 +286,25 @@ def draw_main_menu(
     total_items,
     mouse_position=None,
     pressed_position=None,
+    elapsed=0.0,
 ):
     """Draw the title screen and the available top-level destinations."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
-    overlay.fill((35, 69, 76, 115))
+    overlay = get_overlay_surface(screen.get_size())
+    overlay.fill((22, 46, 56, 68))
     screen.blit(overlay, (0, 0))
 
-    panel = pygame.Rect(370, 48, 540, 624)
+    panel = pygame.Rect(380, 42, 520, 636)
     _draw_panel(screen, panel)
 
-    title = title_font.render("BEACHCOMBER", True, settings.HUD_TEXT_COLOR)
-    screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 38)))
+    draw_beachcomber_logo(screen, panel.centerx, panel.y + 18, title_font, elapsed)
     subtitle = small_font.render(
-        "Explore the beach to find the village shops",
+        "Search the shore. Uncover the island's past.",
         True,
         settings.HUD_TEXT_COLOR,
     )
     screen.blit(
         subtitle,
-        subtitle.get_rect(midtop=(panel.centerx, panel.y + 94)),
+        subtitle.get_rect(midtop=(panel.centerx, panel.y + 124)),
     )
 
     _draw_options(
@@ -159,12 +317,16 @@ def draw_main_menu(
         pressed_position,
     )
 
-    progress = small_font.render(
-        f"Coins: {coins}     Collection: {discovered_count}/{total_items}",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(progress, progress.get_rect(midtop=(panel.centerx, panel.y + 524)))
+    badge_y = panel.y + 530
+    for badge_x, label in (
+        (panel.centerx - 175, f"Coins: {coins}"),
+        (panel.centerx + 15, f"Collection: {discovered_count}/{total_items}"),
+    ):
+        badge = pygame.Rect(badge_x, badge_y, 160, 32)
+        pygame.draw.rect(screen, (238, 217, 170), badge, border_radius=6)
+        pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, badge, 1, border_radius=6)
+        text = small_font.render(label, True, settings.HUD_TEXT_COLOR)
+        screen.blit(text, text.get_rect(center=badge.center))
 
     controls = small_font.render(
         "UP / DOWN: Select    ENTER: Choose",
@@ -187,7 +349,7 @@ def draw_new_game_confirmation(
     pressed_position=None,
 ):
     """Draw the irreversible new-adventure confirmation over the menu."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((20, 32, 38, 190))
     screen.blit(overlay, (0, 0))
 
@@ -224,7 +386,7 @@ def draw_pause_menu(
     pressed_position=None,
 ):
     """Draw Resume, Main Menu, and Quit over a paused game."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -265,7 +427,7 @@ def draw_results_screen(
     pressed_position=None,
 ):
     """Draw the completed session summary and its next-step choices."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 
@@ -380,7 +542,7 @@ def draw_settings_menu(
     muted=False,
 ):
     """Draw audio and ambient-effect settings."""
-    overlay = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    overlay = get_overlay_surface(screen.get_size())
     overlay.fill((35, 69, 76, 205))
     screen.blit(overlay, (0, 0))
 

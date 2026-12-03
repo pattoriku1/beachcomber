@@ -226,6 +226,30 @@ class MarketplaceScheduleTests(unittest.TestCase):
             self.assertEqual(progression.coins, 62)
             self.assertEqual(progression.carried_treasures, [])
 
+    def test_treasure_exchange_rectangles_support_empty_and_populated_stacks(self):
+        from game.hud import exchange_item_rects, exchange_sell_button_rects
+
+        self.assertEqual(exchange_item_rects(0), ())
+        self.assertEqual(exchange_sell_button_rects(0), ())
+        for count in (1, 2, 5):
+            items = exchange_item_rects(count)
+            sells = exchange_sell_button_rects(count)
+            self.assertEqual(len(items), count)
+            self.assertEqual(len(sells), count)
+            for item, sell in zip(items, sells):
+                self.assertEqual(sell.right, item.right - 12)
+                self.assertGreaterEqual(sell.width, 120)
+
+    def test_shop_upgrade_rectangles_are_valid_for_every_upgrade(self):
+        from game.hud import shop_upgrade_rects
+        from game.upgrades import UPGRADE_CATALOG
+
+        rectangles = shop_upgrade_rects()
+        self.assertEqual(len(rectangles), len(UPGRADE_CATALOG))
+        for rect in rectangles:
+            self.assertGreater(rect.width, 0)
+            self.assertGreater(rect.height, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

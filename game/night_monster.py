@@ -7,6 +7,7 @@ import pygame
 
 from game import settings
 from game.difficulty import difficulty_scale
+from game.ui import get_scratch_surface
 
 
 class NightMonster:
@@ -48,6 +49,8 @@ class NightMonster:
         self._night_active = False
         self.protected_areas = ()
         self.safe_areas = ()
+        self._trail_positions = []
+        self._trail_timer = 0.0
         self.current_difficulty = 0.0
         self.attack_timer = 0.0
 
@@ -383,167 +386,233 @@ class NightMonster:
         self._night_active = False
         self.protected_areas = ()
         self.safe_areas = ()
+        self._trail_positions = []
+        self._trail_timer = 0.0
 
     def draw(self, screen, camera):
         if not self.visible:
             return
 
+        if self.moving:
+            self._trail_timer += 1 / 60
+            if self._trail_timer >= 0.08:
+                self._trail_timer = 0.0
+                self._trail_positions.append(self.rect.topleft)
+                if len(self._trail_positions) > 3:
+                    self._trail_positions.pop(0)
+        elif self._trail_positions:
+            self._trail_positions.clear()
+
+        chasing = self.state == "chasing"
+        eating = self.state == "eating"
+        hunch = 5 if chasing or self.attack_active else 0
         bob = round(
-            math.sin(self.elapsed * 3.2)
-            * (1.0 if not self.moving else 2.0)
+            math.sin(self.elapsed * (4.4 if chasing else 2.6))
+            * (2.2 if self.moving else 1.2)
         )
-        sprite = pygame.Surface(self.SIZE, pygame.SRCALPHA)
+        sprite = get_scratch_surface(self.SIZE)
+        sprite.set_alpha(255)
+
+        # Ground shadow pool pulsing beneath the wraith
         pygame.draw.ellipse(
             sprite,
-            (7, 13, 24, 125),
-            (8, 97 + bob, 39, 9),
+            (5, 9, 18, 135),
+            (6, 94 + bob // 2, 43, 11),
         )
-        chasing = self.state == "chasing"
-        movement_sway = math.sin(self.elapsed * 7.4) * (4 if self.moving else 1)
+
+        movement_sway = math.sin(self.elapsed * 6.5) * (4.5 if self.moving else 1.5)
         attack_progress = (
             1 - self.attack_timer / self.ATTACK_SECONDS
             if self.attack_active
             else 0.0
         )
         attack_reach = (
-            round(math.sin(attack_progress * math.pi) * 14)
+            round(math.sin(attack_progress * math.pi) * 16)
             if self.attack_active
-            else round((math.sin(self.elapsed * 11) + 1) * 4)
+            else round((math.sin(self.elapsed * 10) + 1) * 4)
             if chasing
             else 0
         )
-        eating = self.state == "eating"
         eating_reach = (
             round(abs(math.sin(self.elapsed * 18)) * 10)
             if eating
             else 0
         )
-        pygame.draw.line(
-            sprite,
-            (23, 31, 43),
-            (18, 54 + bob),
-            (
-                7 - attack_reach,
-                70 + bob + round(movement_sway) + attack_reach // 2,
-            ),
-            5,
-        )
-        pygame.draw.line(
-            sprite,
-            (19, 28, 40),
-            (7, 70 + bob + round(movement_sway)),
-            (4, 91 + bob),
-            3,
-        )
-        pygame.draw.line(
-            sprite,
-            (25, 32, 45),
-            (37, 54 + bob),
-            (
-                48 + attack_reach,
-                71 + bob - round(movement_sway) + attack_reach // 2,
-            ),
-            5,
-        )
-        pygame.draw.line(
-            sprite,
-            (18, 27, 40),
-            (48, 71 + bob - round(movement_sway)),
-            (50, 93 + bob),
-            3,
-        )
+
+        # Tattered drifting lower shadow tendrils instead of stiff stick legs
+        for tendril_index in range(5):
+            base_x = 16 + tendril_index * 6
+            wave = math.sin(self.elapsed * 5.2 + tendril_index * 1.15) * (
+                5.5 if self.moving else 3.0
+            )
+            tip_y = 95 + (tendril_index % 2) * 5 + bob // 2
+            pygame.draw.polygon(
+                sprite,
+                (11, 16, 28, 215),
+                (
+                    (base_x - 3, 66 + bob),
+                    (base_x + 4, 66 + bob),
+                    (round(base_x + wave + movement_sway * 0.4), tip_y),
+                ),
+            )
+
+        # Looming hunched shadow cloak
+        lean = 4 if chasing else 1
         pygame.draw.polygon(
             sprite,
-            (18, 27, 41),
+            (13, 19, 32, 242),
             (
-                (17, 40 + bob),
-                (13, 27 + bob),
-                (18, 14 + bob),
-                (24, 20 + bob),
-                (28, 8 + bob),
-                (34, 19 + bob),
-                (43, 12 + bob),
-                (47, 31 + bob),
-                (42, 48 + bob),
+                (14 + lean, 44 + bob + hunch),
+                (11, 26 + bob + hunch),
+                (18, 12 + bob),
+                (26, 17 + bob),
+                (31, 6 + bob),
+                (37, 16 + bob),
+                (45, 11 + bob),
+                (48 + lean, 32 + bob + hunch),
+                (43, 55 + bob),
                 (40, 74 + bob),
-                (33, 84 + bob),
-                (19, 82 + bob),
-                (13, 68 + bob),
+                (18, 74 + bob),
+                (13, 56 + bob),
             ),
         )
+        # Inner rib-like shroud highlights
         pygame.draw.polygon(
             sprite,
-            (31, 42, 52),
+            (25, 34, 49, 200),
             (
-                (19, 41 + bob),
-                (20, 32 + bob),
-                (34, 30 + bob),
-                (40, 44 + bob),
-                (36, 71 + bob),
-                (30, 78 + bob),
-                (20, 73 + bob),
+                (20 + lean, 42 + bob + hunch),
+                (23, 28 + bob + hunch),
+                (36, 27 + bob + hunch),
+                (41, 43 + bob),
+                (35, 67 + bob),
+                (21, 65 + bob),
             ),
         )
-        pygame.draw.polygon(
-            sprite,
-            (14, 22, 35),
-            (
-                (17, 39 + bob),
-                (20, 26 + bob),
-                (28, 20 + bob),
-                (38, 24 + bob),
-                (43, 38 + bob),
-                (36, 46 + bob),
-                (22, 45 + bob),
-            ),
+
+        # Curved, asymmetric clawed arms
+        left_elbow = (
+            round(11 - attack_reach * 0.4),
+            50 + bob + round(movement_sway * 0.6),
         )
-        pygame.draw.line(
+        left_claw = (
+            round(4 - attack_reach - eating_reach),
+            65 + bob + round(movement_sway),
+        )
+        pygame.draw.lines(
             sprite,
-            (26, 34, 47),
-            (17, 43 + bob),
-            (3 - attack_reach - eating_reach, 54 + bob + round(movement_sway)),
+            (20, 27, 40),
+            False,
+            ((18, 40 + bob + hunch), left_elbow, left_claw),
             4,
         )
-        pygame.draw.line(
-            sprite,
-            (22, 31, 45),
-            (3, 54 + bob + round(movement_sway)),
-            (8, 66 + bob + round(movement_sway)),
-            2,
+        for claw_offset in (-3, 0, 3):
+            pygame.draw.line(
+                sprite,
+                (52, 62, 78),
+                left_claw,
+                (left_claw[0] - 3, left_claw[1] + 5 + claw_offset),
+                1,
+            )
+
+        right_elbow = (
+            round(44 + attack_reach * 0.4),
+            48 + bob - round(movement_sway * 0.6),
         )
-        pygame.draw.line(
+        right_claw = (
+            round(51 + attack_reach + eating_reach),
+            63 + bob - round(movement_sway),
+        )
+        pygame.draw.lines(
             sprite,
-            (25, 33, 46),
-            (40, 42 + bob),
-            (52 + attack_reach + eating_reach, 52 + bob - round(movement_sway)),
+            (20, 27, 40),
+            False,
+            ((39, 39 + bob + hunch), right_elbow, right_claw),
             4,
         )
-        pygame.draw.line(
+        for claw_offset in (-3, 0, 3):
+            pygame.draw.line(
+                sprite,
+                (52, 62, 78),
+                right_claw,
+                (right_claw[0] + 3, right_claw[1] + 5 + claw_offset),
+                1,
+            )
+
+        # Hooded head & horned wisps
+        pygame.draw.polygon(
             sprite,
-            (21, 29, 43),
-            (52, 52 + bob - round(movement_sway)),
-            (47, 65 + bob - round(movement_sway)),
+            (8, 12, 22),
+            (
+                (17 + lean, 38 + bob + hunch),
+                (19, 22 + bob + hunch),
+                (29, 15 + bob + hunch),
+                (39, 20 + bob + hunch),
+                (44 + lean, 36 + bob + hunch),
+                (35, 45 + bob + hunch),
+                (22, 44 + bob + hunch),
+            ),
+        )
+
+        # Hollow eye sockets & flickering slit pupils
+        eye_y = 31 + bob + hunch
+        flicker = 0.72 + 0.28 * math.sin(self.elapsed * 9.0)
+        glow_alpha = round(115 * flicker)
+        blink = math.sin(self.elapsed * 2.1) > 0.96
+        for eye_x in (25 + lean, 36 + lean):
+            pygame.draw.ellipse(
+                sprite,
+                (4, 6, 12, 240),
+                (eye_x - 5, eye_y - 4, 10, 7),
+            )
+            pygame.draw.circle(
+                sprite,
+                (165, 28, 52, glow_alpha),
+                (eye_x, eye_y),
+                7,
+            )
+            if not blink:
+                pygame.draw.ellipse(
+                    sprite,
+                    (255, 86, 98),
+                    (eye_x - 3, eye_y - 2, 6, 4),
+                )
+                pygame.draw.line(
+                    sprite,
+                    (255, 232, 220),
+                    (eye_x, eye_y - 2),
+                    (eye_x, eye_y + 2),
+                    1,
+                )
+
+        # Jagged whispering maw
+        maw_y = 40 + bob + hunch
+        pygame.draw.lines(
+            sprite,
+            (4, 7, 14),
+            False,
+            (
+                (24 + lean, maw_y),
+                (28 + lean, maw_y + 2),
+                (32 + lean, maw_y - 1),
+                (36 + lean, maw_y + 2),
+            ),
             2,
         )
-        pygame.draw.polygon(
-            sprite,
-            (12, 18, 30),
-            ((18, 29 + bob), (23, 11 + bob), (27, 22 + bob)),
-        )
-        pygame.draw.polygon(
-            sprite,
-            (12, 18, 30),
-            ((34, 22 + bob), (44, 8 + bob), (41, 31 + bob)),
-        )
-        eye_y = 34 + bob
-        pygame.draw.circle(sprite, (107, 30, 48, 80), (25, eye_y), 8)
-        pygame.draw.circle(sprite, (107, 30, 48, 80), (37, eye_y), 8)
-        pygame.draw.rect(sprite, (244, 79, 91), (23, eye_y - 2, 4, 5))
-        pygame.draw.rect(sprite, (244, 79, 91), (35, eye_y - 2, 4, 5))
-        pygame.draw.line(sprite, (5, 10, 20), (25, 57 + bob), (34, 60 + bob), 2)
 
         if self.facing_left:
             sprite = pygame.transform.flip(sprite, True, False)
+
+        # Draw faint trailing shadow echoes when stalking/chasing
+        if self._trail_positions:
+            for idx, trail_pos in enumerate(self._trail_positions):
+                echo_rect = camera.apply(pygame.Rect(*trail_pos, *self.SIZE))
+                echo_surface = sprite.copy()
+                echo_surface.set_alpha(32 + idx * 24)
+                if echo_rect.size != echo_surface.get_size():
+                    echo_surface = pygame.transform.scale(echo_surface, echo_rect.size)
+                screen.blit(echo_surface, echo_rect)
+
         target_rect = camera.apply(self.rect)
         target_rect.y += round(bob * camera.zoom)
         if self.attack_active:

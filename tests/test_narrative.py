@@ -56,6 +56,7 @@ class NarrativeTests(unittest.TestCase):
             journal.discover_special_artifact(EXPEDITION_KEY_INDEX, 2)
             journal.discover_location("sealed_passage", 3)
             journal.discover_record("sealed_record", 3)
+            journal.discover_record("sanctum_inscription", 3)
 
             self.assertEqual(
                 journal.discovered_record_ids,
@@ -193,7 +194,9 @@ class NarrativeTests(unittest.TestCase):
             initial_lines = npc_dialogue_for(fisherman.npc_id, journal)
             self.assertEqual(journal.completed_milestones, initial_progress)
             conversation = DialogueSession(fisherman.name, initial_lines)
+            conversation.reveal_all()
             self.assertTrue(conversation.advance())
+            conversation.reveal_all()
             self.assertFalse(conversation.advance())
             screen = pygame.Surface(
                 (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT)

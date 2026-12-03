@@ -17,6 +17,7 @@ from game.locations import (
 from game.narrative import HISTORICAL_RECORDS, HISTORICAL_RECORDS_BY_ID
 from game.river import Riverbank
 from game.shoreline import OceanShoreline
+from game.ui import get_game_font
 
 
 COMPASS_POINT_OF_INTEREST_RANGE = 520
@@ -50,9 +51,9 @@ class BeachWorld:
     """A larger beach with reusable, asset-free environmental objects."""
 
     MARKET_STALLS = {
-        "exchange": ((220, 159, 92), (70, 131, 135)),
-        "supply": ((91, 157, 127), (226, 190, 110)),
-        "boutique": ((216, 119, 124), (243, 198, 149)),
+        "exchange": ((69, 134, 186), (105, 166, 212)),
+        "supply": ((79, 152, 102), (226, 190, 110)),
+        "boutique": ((212, 92, 98), (243, 198, 149)),
     }
 
     OBJECT_SIZES = {
@@ -65,6 +66,7 @@ class BeachWorld:
         "plant": (42, 40, (14, 27, 14, 10)),
         "fence": (114, 36, (3, 3, 108, 30)),
         "sign": (52, 56, (21, 35, 10, 12)),
+        "flowerbed": (54, 28, (0, 0, 0, 0)),
     }
 
     def __init__(self, starting_player_rect):
@@ -88,7 +90,7 @@ class BeachWorld:
             location.key: location.sign
             for location in self.market_locations
         }
-        self.sign_font = pygame.font.Font(None, 18)
+        self.sign_font = get_game_font(18)
         self._lantern_glow = self._create_lantern_glow()
         self.shoreline = OceanShoreline(self.bounds)
         self.river = Riverbank(self.bounds)
@@ -108,6 +110,7 @@ class BeachWorld:
             ),
         )
         self._unlocked_location_ids = frozenset()
+        self._sealed_door_opened = False
         self.objects = self._create_objects(starting_player_rect)
         self.objects.extend(self.grass_field.objects)
         self._environment_solid_rects = tuple(
@@ -142,7 +145,7 @@ class BeachWorld:
             x, y = random_beach_point()
             self.sand_details.append(
                 (
-                    randomizer.choice(("shell", "stone")),
+                    randomizer.choice(("shell", "stone", "starfish", "driftwood", "pebble")),
                     x,
                     y,
                     randomizer.choice((3, 4, 5)),
@@ -188,12 +191,30 @@ class BeachWorld:
         self._unlocked_location_ids = unlocked
         self._rebuild_collision()
 
+    def set_sealed_door_opened(self, opened):
+        """Open or close the Sealed Passage doorway and update collision."""
+        opened = bool(opened)
+        if opened == self._sealed_door_opened:
+            return
+        self._sealed_door_opened = opened
+        self._rebuild_collision()
+
+    def near_sealed_door(self, player_rect):
+        """Return whether the player is standing beside the Sealed Door."""
+        if self._sealed_door_opened or "sealed_passage" not in self._unlocked_location_ids:
+            return False
+        for item in self.objects:
+            if item.kind == "sealed_door":
+                return player_rect.colliderect(item.rect.inflate(48, 48))
+        return False
+
     def _rebuild_collision(self):
         location_solids = tuple(
             item.solid_rect
             for item in self.objects
             if getattr(item, "location_id", None)
             in self._unlocked_location_ids
+            and not (item.kind == "sealed_door" and self._sealed_door_opened)
             and item.solid_rect.width > 0
             and item.solid_rect.height > 0
         )
@@ -418,6 +439,14 @@ class BeachWorld:
                 self.player_house.exterior_solid_rect,
             )
         )
+        for location in self.market_locations:
+            objects.append(
+                WorldObject(
+                    "flowerbed",
+                    pygame.Rect(location.rect.x - 16, location.rect.bottom - 18, 54, 28),
+                    pygame.Rect(0, 0, 0, 0),
+                )
+            )
         objects.extend(self._create_hidden_location_objects())
         location_areas = tuple(
             pygame.Rect(*location.bounds).inflate(90, 90)
@@ -523,6 +552,28 @@ class BeachWorld:
             )
         return objects
 
+    def add_footprint(self, position, side=1):
+        """Leave a temporary footprint when walking on the sandy beach."""
+        if position[1] >= settings.BEACH_ZONE_BOTTOM:
+            return
+        if position[1] <= self.shoreline.coastline_y(position[0]) + 10:
+            return
+        self.footprints.append([round(position[0]), round(position[1]), side * 2, 0.0])
+        if len(self.footprints) > 90:
+            self.footprints.pop(0)
+
+    def update_footprints(self, delta_time):
+        dt = max(0.0, delta_time)
+        kept = []
+        for entry in self.footprints:
+            if len(entry) == 3:
+                kept.append(entry)
+                continue
+            entry[3] += dt
+            if entry[3] < 9.0:
+                kept.append(entry)
+        self.footprints = kept
+
     def draw_ground(self, screen, camera, elapsed):
         screen.fill(settings.SAND_COLOR)
         self.grass_field.draw_ground(screen, camera)
@@ -558,27 +609,35 @@ class BeachWorld:
                 continue
             if kind == "shell":
                 pygame.draw.ellipse(screen, (247, 232, 198), detail)
-                pygame.draw.line(
-                    screen,
-                    (216, 184, 137),
-                    detail.midleft,
-                    detail.midright,
-                    1,
-                )
+                pygame.draw.line(screen, (216, 184, 137), detail.midleft, detail.midright, 1)
+            elif kind == "starfish":
+                center = detail.center
+                for arm in range(5):
+                    angle = arm * math.tau / 5
+                    tip = (
+                        round(center[0] + math.cos(angle) * max(5, detail.width)),
+                        round(center[1] + math.sin(angle) * max(4, detail.height)),
+                    )
+                    pygame.draw.line(screen, (230, 119, 82), center, tip, 2)
+                pygame.draw.circle(screen, (244, 150, 99), center, 2)
+            elif kind == "driftwood":
+                pygame.draw.line(screen, (126, 91, 58), (detail.left, detail.centery), (detail.right, detail.centery - 2), max(2, detail.height // 2))
+            elif kind == "pebble":
+                pygame.draw.ellipse(screen, (150, 145, 132), detail)
+                pygame.draw.line(screen, (205, 197, 170), detail.topleft, detail.topright, 1)
             else:
                 pygame.draw.ellipse(screen, (177, 157, 125), detail)
-                pygame.draw.ellipse(
-                    screen,
-                    (199, 180, 147),
-                    (detail.x + 1, detail.y, max(1, detail.width - 3), 2),
-                )
 
-        for x, y, direction in self.footprints:
+        for entry in self.footprints:
+            x, y, direction = entry[0], entry[1], entry[2]
+            age = entry[3] if len(entry) > 3 else 0.0
+            if age > 6.5 and int(age * 4) % 2 == 0:
+                continue
             footprint = camera.apply(pygame.Rect(x, y, 5, 8))
             if not footprint.inflate(2, 2).colliderect(screen.get_rect()):
                 continue
             footprint.x += direction
-            pygame.draw.ellipse(screen, (221, 193, 145), footprint)
+            pygame.draw.ellipse(screen, (216, 187, 138), footprint)
 
         breeze_rows = (
             settings.BEACH_OBJECT_MIN_Y + 100,
@@ -605,7 +664,62 @@ class BeachWorld:
                 )
 
         self.shoreline.draw(screen, camera, elapsed)
+        self._draw_pier_and_rowboat(screen, camera, elapsed)
         self.river.draw(screen, camera, elapsed)
+
+    def _draw_pier_and_rowboat(self, screen, camera, elapsed):
+        """Draw a weathered coastal pier and bobbing rowboat at the surf."""
+        pier_world = pygame.Rect(680, 442, 82, 168)
+        pier_screen = camera.apply(pier_world)
+        if not pier_screen.inflate(140, 60).colliderect(screen.get_rect()):
+            return
+
+        # Water shadow under pier
+        pygame.draw.rect(
+            screen,
+            (32, 92, 108),
+            (pier_screen.x + 6, pier_screen.y + 8, pier_screen.width, pier_screen.height - 8),
+        )
+        # Wooden pilings
+        for post_x in (pier_screen.x + 6, pier_screen.right - 12):
+            for post_y in (
+                pier_screen.y + 10,
+                pier_screen.centery,
+                pier_screen.bottom - 16,
+            ):
+                pygame.draw.rect(screen, (88, 59, 38), (post_x, post_y, 7, 16))
+                pygame.draw.rect(screen, (148, 108, 72), (post_x + 1, post_y, 4, 4))
+
+        # Horizontal deck planks
+        plank_h = max(4, round(8 * camera.zoom))
+        for y in range(pier_screen.y, pier_screen.bottom - plank_h, plank_h + 2):
+            pygame.draw.rect(screen, (94, 62, 39), (pier_screen.x, y, pier_screen.width, plank_h + 1))
+            pygame.draw.rect(
+                screen,
+                (164, 117, 74) if (y // (plank_h + 2)) % 2 == 0 else (152, 107, 67),
+                (pier_screen.x + 2, y + 1, pier_screen.width - 4, plank_h - 1),
+            )
+
+        # Moored rowboat gently bobbing beside the pier
+        boat_bob = math.sin(elapsed * 2.1) * 3.5
+        boat_rect = camera.apply(pygame.Rect(584, round(478 + boat_bob), 68, 34))
+        pygame.draw.ellipse(screen, (38, 104, 118), boat_rect.move(3, 5))
+        pygame.draw.ellipse(screen, (96, 62, 38), boat_rect)
+        pygame.draw.ellipse(screen, (166, 116, 72), boat_rect.inflate(-6, -6))
+        pygame.draw.ellipse(screen, (124, 82, 48), boat_rect.inflate(-14, -12))
+        pygame.draw.rect(
+            screen,
+            (188, 141, 92),
+            (boat_rect.centerx - 4, boat_rect.y + 5, 8, boat_rect.height - 10),
+        )
+        # Mooring rope
+        pygame.draw.line(
+            screen,
+            (204, 178, 131),
+            (pier_screen.x + 8, pier_screen.y + 24),
+            (boat_rect.right - 6, boat_rect.centery),
+            2,
+        )
 
     def draw_objects(
         self,
@@ -790,9 +904,18 @@ class BeachWorld:
         elif item.kind == "passage_rune":
             self._draw_passage_rune(screen, rect)
         elif item.kind == "sealed_door":
-            self._draw_sealed_door(screen, rect)
+            self._draw_sealed_door(screen, rect, self._sealed_door_opened, elapsed)
         elif item.kind == "passage_debris":
             self._draw_debris(screen, rect, (102, 110, 106))
+        elif item.kind == "flowerbed":
+            pygame.draw.ellipse(screen, (72, 128, 72), rect.inflate(-2, -2))
+            pygame.draw.ellipse(screen, (98, 162, 86), rect.inflate(-8, -8))
+            flower_colors = ((238, 124, 128), (249, 219, 104), (168, 212, 242))
+            for idx in range(5):
+                fx = rect.x + 8 + idx * max(4, (rect.width - 16) // 4)
+                fy = rect.y + 8 + (idx % 2) * 8
+                pygame.draw.circle(screen, flower_colors[idx % 3], (fx, fy), 3)
+                pygame.draw.circle(screen, (255, 246, 198), (fx, fy), 1)
         elif item.kind == "historical_record":
             self._draw_historical_record(screen, item.record_id, rect)
         elif item.kind == "snake_tracks":
@@ -1383,13 +1506,12 @@ class BeachWorld:
             screen,
             (104, 119, 84),
             (
-                (rect.x + 16, rect.y + 35),
-                (rect.x + 33, rect.y + 20),
-                (rect.centerx - 5, rect.y + 8),
-                (rect.centerx + 10, rect.y + 20),
-                (rect.right - 14, rect.y + 36),
-                (rect.centerx + 4, rect.y + 29),
-                (rect.x + 27, rect.y + 41),
+                (rect.x + 12, rect.y + 35),
+                (rect.x + 28, rect.y + 19),
+                (rect.centerx, rect.y + 7),
+                (rect.right - 27, rect.y + 20),
+                (rect.right - 12, rect.y + 35),
+                (rect.centerx, rect.y + 26),
             ),
         )
         for offset in (0, 1, 2):
@@ -1659,7 +1781,21 @@ class BeachWorld:
         pygame.draw.circle(screen, symbol, rect.center, 7, 3)
 
     @staticmethod
-    def _draw_sealed_door(screen, rect):
+    def _draw_sealed_door(screen, rect, opened=False, elapsed=0.0):
+        if opened:
+            pygame.draw.rect(screen, (48, 56, 56), rect)
+            inner = rect.inflate(-16, -12)
+            pygame.draw.rect(screen, (20, 34, 42), inner)
+            pulse = round((math.sin(elapsed * 2.6) + 1) * 14)
+            pygame.draw.ellipse(
+                screen,
+                (76 + pulse, 162 + pulse, 174 + pulse // 2),
+                inner.inflate(-18, -16),
+            )
+            pygame.draw.rect(screen, (88, 98, 91), (rect.x + 6, rect.y + 6, 22, rect.height - 12))
+            pygame.draw.rect(screen, (88, 98, 91), (rect.right - 28, rect.y + 6, 22, rect.height - 12))
+            return
+
         pygame.draw.rect(screen, (48, 56, 56), rect)
         pygame.draw.rect(screen, (88, 98, 91), rect.inflate(-10, -10))
         for y in range(rect.y + 22, rect.bottom - 10, 28):

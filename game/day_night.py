@@ -1,6 +1,7 @@
 """In-game clock and camera-aware nighttime world lighting."""
 
 import math
+import random
 
 import pygame
 
@@ -24,6 +25,11 @@ class DayNightCycle:
         self.day_duration_seconds = float(day_duration_seconds)
         self.total_game_seconds = float(start_hour * 3600)
         self.elapsed_seconds = 0.0
+        self.weather = "clear"
+        self.weather_target = "clear"
+        self.weather_transition = 1.0
+        self.weather_timer = 330.0
+        self.weather_cooldown = 330.0
         self._dawn_index = self._dawn_index_for(self.total_game_seconds)
         self.dawns_crossed_last_advance = 0
         self._lighting_surface = pygame.Surface(
@@ -55,6 +61,14 @@ class DayNightCycle:
     @property
     def is_night(self):
         return self.phase == "night"
+
+    @property
+    def weather_label(self):
+        if self.weather == "storm":
+            return "Storm"
+        if self.weather == "rain":
+            return "Rainy"
+        return {"day": "Sunny", "evening": "Sunset", "night": "Night"}[self.phase]
 
     @property
     def wildlife_activity(self):
@@ -90,6 +104,33 @@ class DayNightCycle:
             raise ValueError("Elapsed time cannot be negative.")
         previous_dawn_index = self._dawn_index
         self.elapsed_seconds += delta_time
+        self.weather_cooldown = max(0.0, self.weather_cooldown - delta_time)
+        if self.weather_target != "clear":
+            self.weather_transition = min(1.0, self.weather_transition + delta_time / 18.0)
+            self.weather_timer -= delta_time
+        else:
+            self.weather_transition = max(0.0, self.weather_transition - delta_time / 22.0)
+
+        if self.weather_timer <= 0:
+            if self.weather != "clear":
+                self.weather_target = "clear"
+                self.weather_timer = 360.0
+                self.weather_cooldown = 360.0
+            elif self.weather_cooldown <= 0:
+                roll = random.random()
+                if roll < 0.02:
+                    self.weather_target = "storm"
+                    self.weather_timer = 75.0
+                elif roll < 0.10:
+                    self.weather_target = "rain"
+                    self.weather_timer = 110.0
+                else:
+                    self.weather_timer = 330.0
+        if self.weather_transition <= 0:
+            self.weather = "clear"
+        elif self.weather_target != "clear":
+            self.weather = self.weather_target
+
         self.total_game_seconds += (
             delta_time * 86400 / self.day_duration_seconds
         )
@@ -121,6 +162,11 @@ class DayNightCycle:
             self.start_hour = float(start_hour)
         self.total_game_seconds = self.start_hour * 3600
         self.elapsed_seconds = 0.0
+        self.weather = "clear"
+        self.weather_target = "clear"
+        self.weather_transition = 1.0
+        self.weather_timer = 330.0
+        self.weather_cooldown = 330.0
         self._dawn_index = self._dawn_index_for(self.total_game_seconds)
         self.dawns_crossed_last_advance = 0
 
@@ -226,19 +272,28 @@ class DayNightCycle:
 
     def _daylight_grade(self):
         hour = self.hour
-        if 5 <= hour < 7:
-            strength = max(0.0, 1 - abs(hour - 6))
-            return (255, 184, 145, round(15 * strength))
-        if 7 <= hour < 16:
-            return (255, 242, 211, 6)
-        if 16 <= hour < 20:
-            progress = (hour - 16) / 4
-            return (
-                255,
-                173,
-                132,
-                round(7 + 7 * self._smoothstep(progress)),
-            )
+        keyframes = (
+            (5.0, (255, 174, 145), 18),
+            (6.5, (255, 205, 155), 12),
+            (8.0, (255, 244, 215), 6),
+            (12.0, (245, 250, 224), 3),
+            (16.0, (255, 231, 186), 7),
+            (18.0, (255, 142, 111), 22),
+            (19.5, (184, 112, 154), 30),
+            (21.0, (70, 92, 142), 34),
+        )
+        if hour < keyframes[0][0]:
+            return (70, 92, 142, 34)
+        if hour >= keyframes[-1][0]:
+            return keyframes[-1][1] + (keyframes[-1][2],)
+        for left, right in zip(keyframes, keyframes[1:]):
+            left_hour, left_color, left_alpha = left
+            right_hour, right_color, right_alpha = right
+            if left_hour <= hour <= right_hour:
+                amount = self._smoothstep((hour - left_hour) / (right_hour - left_hour))
+                color = tuple(round(a + (b - a) * amount) for a, b in zip(left_color, right_color))
+                alpha = round(left_alpha + (right_alpha - left_alpha) * amount)
+                return color + (alpha,) 
         return None
 
     def _apply_player_light(self, camera, player_rect, direction):
@@ -383,6 +438,15 @@ class DayNightCycle:
         if daylight_grade is not None:
             self._lighting_surface.fill(daylight_grade)
             screen.blit(self._lighting_surface, (0, 0))
+
+        if self.weather in ("rain", "storm"):
+            rain_alpha = 56 if self.phase == "day" else 34
+            self._lighting_surface.fill((36, 52, 74, rain_alpha))
+            screen.blit(self._lighting_surface, (0, 0))
+            lightning_cycle = self.elapsed_seconds % 17.5
+            if 0.0 < lightning_cycle < 0.14:
+                self._lighting_surface.fill((220, 236, 255, 42))
+                screen.blit(self._lighting_surface, (0, 0))
 
         alpha = self.darkness_alpha
         if alpha <= 0:

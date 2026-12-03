@@ -185,6 +185,28 @@ HISTORICAL_RECORDS = (
         rect=(538, 2405, 42, 34),
         visual="paper",
     ),
+    HistoricalRecordDefinition(
+        id="sanctum_inscription",
+        title="The Binding Covenant",
+        text=(
+            "Carved behind the stone door: “We stopped the captain's watch "
+            "to anchor the tide, and set two wardens—sand and shadow—so the "
+            "past would never wash away.”"
+        ),
+        notification=(
+            "The Binding Covenant found: The island's final secret is clear."
+        ),
+        location_id="sealed_passage",
+        rect=(1818, 2375, 46, 34),
+        visual="sealed",
+    ),
+)
+
+STORY_EPILOGUE_PAGES = (
+    "With the Expedition Key turned and the Buried Chart beside the Ancient Relic, the island's silence finally breaks.",
+    "Years ago, the lost expedition discovered that the island held memories in its tides—and tried to anchor them forever by stopping their captain's watch and sealing this passage.",
+    "The Shoreline Guardian and the Shadow Beyond the Stones were never mindless beasts; they were wardens bound to keep treasure hunters from unmaking the seal.",
+    "Now the passage stands open, and the island's past belongs to the living again. You are free to keep exploring the shore—its secrets are yours.",
 )
 
 HISTORICAL_RECORDS_BY_ID = {
@@ -233,25 +255,60 @@ class DialogueSession:
         self.speaker = speaker
         self.pages = tuple(pages)
         self.page_index = 0
+        self.revealed_characters = 0
+        self.characters_per_second = 34
 
     @property
     def text(self):
         return self.pages[self.page_index]
 
     @property
+    def visible_text(self):
+        return self.text[: self.revealed_characters]
+
+    @property
+    def typing_complete(self):
+        return self.revealed_characters >= len(self.text)
+
+    @property
     def page_number(self):
         return self.page_index + 1
 
+    def update(self, delta_time):
+        delta_time = max(0.0, delta_time)
+        if self.typing_complete:
+            return False
+        previous = self.revealed_characters
+        self.revealed_characters = min(
+            len(self.text),
+            self.revealed_characters + round(delta_time * self.characters_per_second),
+        )
+        return self.revealed_characters > previous
+
+    def reveal_all(self):
+        self.revealed_characters = len(self.text)
+
     def advance(self):
+        if not self.typing_complete:
+            self.reveal_all()
+            return True
         if self.page_index + 1 == len(self.pages):
             return False
         self.page_index += 1
+        self.revealed_characters = 0
         return True
 
 
 def npc_dialogue_for(npc_id, journal):
     """Return short, story-progress-aware dialogue without changing progress."""
     if npc_id == "old_fisherman":
+        if getattr(journal, "story_resolved", False):
+            return (
+                "The tide feels lighter tonight, doesn't it? Even the old "
+                "watch doesn't pull at the surf the way it used to.",
+                "You gave the island back its tomorrow. That's worth more "
+                "than every coin in the market.",
+            )
         if journal.is_milestone_complete("truth"):
             return (
                 "I thought the tide had taken every trace of them. Maybe it "
@@ -305,6 +362,13 @@ def npc_dialogue_for(npc_id, journal):
         )
 
     if npc_id == "traveling_collector":
+        if getattr(journal, "story_resolved", False):
+            return (
+                "You actually opened the Sealed Passage and lived to tell it! "
+                "I've never seen an artifact tie a whole island together.",
+                "Keep the shore's stories safe, friend—I'll be telling this one "
+                "at every port.",
+            )
         if journal.has_found_artifact(20):
             return (
                 "That map names a place the official charts pretend never "
@@ -341,6 +405,12 @@ def npc_dialogue_for(npc_id, journal):
         )
 
     if npc_id == "ruins_researcher":
+        if getattr(journal, "story_resolved", False):
+            return (
+                "The Binding Covenant answers every question my notebook left "
+                "blank. The expedition didn't vanish—they anchored the coast.",
+                "Thank you for seeing this through. The ruins finally make sense.",
+            )
         if journal.has_monster_lore("grassland_shadow"):
             if journal.is_milestone_complete("secret"):
                 return (

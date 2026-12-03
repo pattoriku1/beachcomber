@@ -7,6 +7,7 @@ import pygame
 
 from game import settings
 from game.difficulty import difficulty_scale
+from game.ui import get_scratch_surface
 
 
 class SandSnake:
@@ -241,20 +242,31 @@ class SandSnake:
 
     def _place_near_player(self, player_position):
         self._avoidance_direction = 0
-        for _ in range(72):
-            angle = self.random.uniform(0, math.tau)
-            distance = self.random.uniform(250, 430)
-            candidate = pygame.Vector2(
-                player_position.x + math.cos(angle) * distance,
-                player_position.y + math.sin(angle) * distance,
+        clear_candidates = []
+        for distance in (270, 220, 180, 140, 100):
+            for angle_index in range(16):
+                angle = math.tau * angle_index / 16 + self.random.uniform(-0.12, 0.12)
+                candidate = pygame.Vector2(
+                    player_position.x + math.cos(angle) * distance,
+                    player_position.y + math.sin(angle) * distance,
+                )
+                self.head_position.update(candidate)
+                self.facing_left = candidate.x > player_position.x
+                self._sync_rects()
+                if self._position_is_clear(self.collision_rect):
+                    clear_candidates.append(candidate)
+
+        if clear_candidates:
+            candidate = min(
+                clear_candidates,
+                key=lambda point: point.distance_to(player_position),
             )
             self.head_position.update(candidate)
             self.facing_left = candidate.x > player_position.x
             self._sync_rects()
-            if self._position_is_clear(self.collision_rect):
-                self._record_trail(force=True)
-                self._choose_wander_target()
-                return
+            self._record_trail(force=True)
+            self._choose_wander_target()
+            return
 
         self.head_position.update(
             self.territory.centerx,
@@ -490,14 +502,15 @@ class SandSnake:
             return
 
         width = self.SIZE[0]
-        sprite = pygame.Surface(self.SIZE, pygame.SRCALPHA)
-        bob = round(math.sin(self.elapsed * 3.2) * 2)
+        sprite = get_scratch_surface(self.SIZE)
+        sprite.set_alpha(255)
+        bob = round(math.sin(self.elapsed * 3.8) * 2)
         attack_progress = (
             1 - self.attack_timer / self.ATTACK_SECONDS
             if self.attack_active
             else 0.0
         )
-        attack_reach = round(math.sin(attack_progress * math.pi) * 12)
+        attack_reach = round(math.sin(attack_progress * math.pi) * 14)
         eating = self.state == "eating"
         chew_bob = round(math.sin(self.elapsed * 24) * 3) if eating else 0
         head_x = (28 if self.facing_left else width - 28) + (
@@ -505,18 +518,49 @@ class SandSnake:
         )
         body_direction = 1 if self.facing_left else -1
         body_center_y = 40 + bob + chew_bob
+
+        # Ground shadow beneath the coiling body
+        for index in range(11, -1, -1):
+            wave_phase = self.elapsed * 5.2 - index * 0.62
+            coil_compress = abs(math.cos(wave_phase)) * 2.2
+            segment_x = round(head_x + body_direction * (21 + index * 9.5 - coil_compress))
+            segment_y = round(
+                body_center_y + math.sin(wave_phase) * (4.5 + index * 0.42)
+            )
+            radius_x = max(3, round(11 - index * 0.58))
+            radius_y = max(3, round(9 - index * 0.38))
+            pygame.draw.ellipse(
+                sprite,
+                (15, 13, 12, 90),
+                (segment_x - radius_x, segment_y + radius_y - 2, radius_x * 2, max(3, radius_y)),
+            )
+
+        # Undulating armored segments with jagged dorsal spines
         for index in range(11, -1, -1):
             progress = index / 11
-            segment_x = head_x + body_direction * (23 + index * 10)
+            wave_phase = self.elapsed * 5.2 - index * 0.62
+            coil_compress = abs(math.cos(wave_phase)) * 2.2
+            segment_x = round(head_x + body_direction * (21 + index * 9.5 - coil_compress))
             segment_y = round(
-                body_center_y + math.sin(self.elapsed * 3.4 - index * 0.57) * (3 + index * 0.24)
+                body_center_y + math.sin(wave_phase) * (4.5 + index * 0.42)
             )
-            radius_x = max(3, round(10 - index * 0.54))
-            radius_y = max(3, round(8 - index * 0.35))
+            radius_x = max(3, round(11 - index * 0.58))
+            radius_y = max(3, round(9 - index * 0.38))
+            # Dark scale outline
+            pygame.draw.ellipse(
+                sprite,
+                (34, 27, 22, 255),
+                (
+                    segment_x - radius_x - 1,
+                    segment_y - radius_y - 1,
+                    (radius_x + 1) * 2,
+                    (radius_y + 1) * 2,
+                ),
+            )
             body_color = (
-                (81, 65, 48, 255)
+                (76, 58, 43, 255)
                 if index % 2
-                else (109, 84, 55, 255)
+                else (108, 82, 54, 255)
             )
             pygame.draw.ellipse(
                 sprite,
@@ -528,36 +572,67 @@ class SandSnake:
                     radius_y * 2,
                 ),
             )
+            # Dorsal spine ridge
+            if index < 10:
+                spine_h = max(2, round(5 - index * 0.3))
+                pygame.draw.polygon(
+                    sprite,
+                    (46, 36, 29, 255),
+                    (
+                        (segment_x - 3, segment_y - radius_y + 2),
+                        (segment_x, segment_y - radius_y - spine_h),
+                        (segment_x + 3, segment_y - radius_y + 2),
+                    ),
+                )
             pygame.draw.line(
                 sprite,
-                (145, 113, 70, 235),
+                (162, 127, 79, 235),
                 (segment_x - radius_x // 2, segment_y - 2),
                 (segment_x + radius_x // 2, segment_y - 2),
                 2,
             )
-            if progress > 0.6:
-                pygame.draw.rect(
-                    sprite,
-                    (39, 39, 38, 255),
-                    (segment_x - 2, segment_y + 2, 4, 3),
-                )
 
-        head_rect = pygame.Rect(head_x - 18, body_center_y - 15, 36, 27)
-        pygame.draw.ellipse(sprite, (53, 47, 42, 255), head_rect)
-        snout_x = head_rect.left - 5 if self.facing_left else head_rect.right - 1
+        # Viper skull & flared hood
+        head_rect = pygame.Rect(head_x - 19, body_center_y - 16, 38, 28)
+        pygame.draw.ellipse(sprite, (28, 23, 20, 255), head_rect.inflate(2, 2))
+        pygame.draw.ellipse(sprite, (54, 45, 38, 255), head_rect)
+        snout_x = head_rect.left - 7 if self.facing_left else head_rect.right + 1
         pygame.draw.polygon(
             sprite,
-            (71, 51, 45, 255),
+            (74, 52, 42, 255),
             (
-                (head_rect.left + 4, head_rect.y + 6),
-                (snout_x, head_rect.y + 12),
+                (head_rect.left + 4, head_rect.y + 5),
+                (snout_x, head_rect.y + 13),
                 (head_rect.left + 5, head_rect.bottom - 3),
             ),
         )
+        # Flickering forked tongue
+        if math.sin(self.elapsed * 14) > 0.25:
+            tongue_dir = -1 if self.facing_left else 1
+            tongue_start = (snout_x, head_rect.y + 14)
+            tongue_mid = (snout_x + tongue_dir * 7, head_rect.y + 15)
+            pygame.draw.line(sprite, (196, 54, 62), tongue_start, tongue_mid, 1)
+            pygame.draw.line(
+                sprite,
+                (196, 54, 62),
+                tongue_mid,
+                (tongue_mid[0] + tongue_dir * 4, tongue_mid[1] - 3),
+                1,
+            )
+            pygame.draw.line(
+                sprite,
+                (196, 54, 62),
+                tongue_mid,
+                (tongue_mid[0] + tongue_dir * 4, tongue_mid[1] + 3),
+                1,
+            )
+
+        # Glowing slit eye
         eye_x = head_x - 7 if self.facing_left else head_x + 7
         eye_y = body_center_y - 7
-        pygame.draw.circle(sprite, (171, 37, 25, 115), (eye_x, eye_y), 7)
-        pygame.draw.rect(sprite, (255, 101, 55, 255), (eye_x - 2, eye_y - 2, 4, 4))
+        pygame.draw.circle(sprite, (186, 46, 26, 130), (eye_x, eye_y), 8)
+        pygame.draw.ellipse(sprite, (255, 132, 48, 255), (eye_x - 3, eye_y - 2, 6, 5))
+        pygame.draw.line(sprite, (24, 14, 12, 255), (eye_x, eye_y - 2), (eye_x, eye_y + 2), 1)
         pygame.draw.line(
             sprite,
             (19, 20, 20, 255),
