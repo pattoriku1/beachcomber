@@ -11,6 +11,7 @@ from game.customization import (
     COSMETICS_BY_CATEGORY,
 )
 from game.item_art import draw_item_icon
+from game.input_manager import Action, display_action_binding
 from game.treasure import (
     SPECIAL_ARTIFACTS,
     TREASURE_CATALOG,
@@ -305,7 +306,15 @@ def draw_minimap(screen, world_bounds, player_position, elapsed=0.0, explored_ce
     screen.blit(label, (panel.x + 12, panel.y + 14))
 
 
-def draw_expanded_map(screen, world_bounds, player_position, elapsed, explored_cells=(), mission=None):
+def draw_expanded_map(
+    screen,
+    world_bounds,
+    player_position,
+    elapsed,
+    explored_cells=(),
+    mission=None,
+    key_bindings=None,
+):
     shade = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
     shade.fill((8, 18, 24, 92))
     screen.blit(shade, (0, 0))
@@ -315,7 +324,12 @@ def draw_expanded_map(screen, world_bounds, player_position, elapsed, explored_c
     pygame.draw.rect(screen, (238, 218, 169), panel.inflate(-8, -8), 2, border_radius=8)
     title = get_game_font(30, bold=True).render("Island Map", True, (255, 244, 208))
     screen.blit(title, (panel.x + 24, panel.y + 18))
-    hint = get_game_font(18).render("Release TAB to close", True, (190, 209, 196))
+    hint = get_game_font(18).render(
+        f"Release {display_action_binding(Action.OPEN_MAP, key_bindings)} "
+        "to close",
+        True,
+        (190, 209, 196),
+    )
     screen.blit(hint, hint.get_rect(topright=(panel.right - 22, panel.y + 24)))
 
     map_rect = pygame.Rect(panel.x + 24, panel.y + 64, 772, 392)
@@ -396,6 +410,7 @@ def draw_game_hud(
     compass_bearing=None,
     nearby_house=False,
     weather="clear",
+    key_bindings=None,
 ):
     """Draw survival progress, score, and nearby interaction feedback."""
 
@@ -497,28 +512,58 @@ def draw_game_hud(
         fire_text = font.render(fire_label, True, fire_color)
         screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 192))
 
-    hint = font.render(
-        "ESC: Pause  |  I: Index  |  J: Journal  |  E: Gather / Interact  |  B: Bonfire  |  SPACE: Dig",
-        True,
-        settings.HUD_TEXT_COLOR,
+    hint_text = "  |  ".join(
+        (
+            f"{display_action_binding(Action.PAUSE, key_bindings)}: Pause",
+            f"{display_action_binding(Action.OPEN_INVENTORY, key_bindings)}: Index",
+            f"{display_action_binding(Action.OPEN_JOURNAL, key_bindings)}: Journal",
+            f"{display_action_binding(Action.INTERACT, key_bindings)}: "
+            "Gather / Interact",
+            f"{display_action_binding(Action.OPEN_BONFIRE, key_bindings)}: "
+            "Bonfire",
+            f"{display_action_binding(Action.DIG, key_bindings)}: Dig",
+        )
     )
-    hint_rect = hint.get_rect(topleft=(20, settings.WINDOW_HEIGHT - 38))
-    hint_panel = hint_rect.inflate(20, 12)
+    hint_lines = _wrap_text_lines(
+        font,
+        hint_text,
+        settings.WINDOW_WIDTH - 40,
+    )
+    hint_surfaces = [
+        font.render(line, True, settings.HUD_TEXT_COLOR)
+        for line in hint_lines
+    ]
+    hint_line_height = font.get_linesize()
+    hint_height = len(hint_surfaces) * hint_line_height
+    hint_width = max(surface.get_width() for surface in hint_surfaces)
+    hint_panel = pygame.Rect(
+        10,
+        settings.WINDOW_HEIGHT - hint_height - 16,
+        hint_width + 20,
+        hint_height + 12,
+    )
     _draw_panel(screen, hint_panel)
-    screen.blit(hint, hint_rect)
+    for index, hint_surface in enumerate(hint_surfaces):
+        screen.blit(
+            hint_surface,
+            (hint_panel.x + 10, hint_panel.y + 6 + index * hint_line_height),
+        )
 
     prompt_text = None
+    interact_key = display_action_binding(Action.INTERACT, key_bindings)
     if nearby_house:
-        prompt_text = "E: Enter your beach cottage"
+        prompt_text = f"{interact_key}: Enter your beach cottage"
     elif nearby_historical_record is not None:
-        prompt_text = f"E: Read {nearby_historical_record.title}"
+        prompt_text = f"{interact_key}: Read {nearby_historical_record.title}"
     elif nearby_story_npc is not None:
         prompt_text = (
-            f"E: Talk to {nearby_story_npc.name}, "
+            f"{interact_key}: Talk to {nearby_story_npc.name}, "
             f"{nearby_story_npc.role}"
         )
     elif nearby_location_clue is not None:
-        prompt_text = f"E: Read the {nearby_location_clue.name} clue"
+        prompt_text = (
+            f"{interact_key}: Read the {nearby_location_clue.name} clue"
+        )
     elif nearby_shop is not None:
         if marketplace_phase == "night":
             prompt_text = "Marketplace closed until sunrise."
@@ -528,7 +573,8 @@ def draw_game_hud(
                 or "We're closing soon. See you at sunrise!"
             )
             prompt_text = (
-                f"{nearby_shopkeeper.name}: {dialogue}  |  E / Click"
+                f"{nearby_shopkeeper.name}: {dialogue}  |  "
+                f"{interact_key} / Click"
             )
         elif marketplace_dialogue and nearby_shopkeeper is not None:
             prompt_text = (
@@ -537,23 +583,48 @@ def draw_game_hud(
         elif nearby_shopkeeper is not None:
             prompt_text = (
                 f"{nearby_shopkeeper.name}: "
-                f"{nearby_shopkeeper.greeting}  |  E / Click"
+                f"{nearby_shopkeeper.greeting}  |  {interact_key} / Click"
             )
         else:
             prompt_text = (
-                f"E: {nearby_shop.name}  |  Click the counter"
+                f"{interact_key}: {nearby_shop.name}  |  Click the counter"
             )
     if prompt_text is not None:
-        prompt = font.render(
+        prompt_lines = _wrap_text_lines(
+            font,
             prompt_text,
-            True,
-            settings.HUD_TEXT_COLOR,
+            settings.WINDOW_WIDTH - 40,
         )
-        prompt_rect = prompt.get_rect(
-            midbottom=(settings.WINDOW_WIDTH // 2, settings.WINDOW_HEIGHT - 54)
+        prompt_surfaces = [
+            font.render(line, True, settings.HUD_TEXT_COLOR)
+            for line in prompt_lines
+        ]
+        prompt_line_height = font.get_linesize()
+        prompt_height = len(prompt_surfaces) * prompt_line_height
+        prompt_width = max(surface.get_width() for surface in prompt_surfaces)
+        prompt_bottom = min(
+            settings.WINDOW_HEIGHT - 54,
+            hint_panel.top - 10,
         )
-        _draw_panel(screen, prompt_rect.inflate(24, 12))
-        screen.blit(prompt, prompt_rect)
+        prompt_panel = pygame.Rect(
+            0,
+            0,
+            prompt_width + 24,
+            prompt_height + 12,
+        )
+        prompt_panel.midbottom = (
+            settings.WINDOW_WIDTH // 2,
+            prompt_bottom,
+        )
+        _draw_panel(screen, prompt_panel)
+        for index, prompt_surface in enumerate(prompt_surfaces):
+            screen.blit(
+                prompt_surface,
+                (
+                    prompt_panel.centerx - prompt_surface.get_width() // 2,
+                    prompt_panel.y + 6 + index * prompt_line_height,
+                ),
+            )
 
     if message:
         text_color = message_color or settings.HUD_TEXT_COLOR
@@ -628,7 +699,30 @@ def _draw_wrapped_text(screen, font, text, color, x, y, max_width):
         screen.blit(font.render(line, True, color), (x, y))
 
 
-def draw_dialogue_box(screen, font, small_font, dialogue, elapsed=0.0):
+def _wrap_text_lines(font, text, max_width):
+    """Split text into measured lines that fit within a maximum width."""
+    lines = []
+    line = ""
+    for word in text.split():
+        candidate = f"{line} {word}".strip()
+        if line and font.size(candidate)[0] > max_width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines
+
+
+def draw_dialogue_box(
+    screen,
+    font,
+    small_font,
+    dialogue,
+    elapsed=0.0,
+    key_bindings=None,
+):
     """Draw one active conversation page over the lower gameplay area."""
     panel = pygame.Rect(64, 472, settings.WINDOW_WIDTH - 128, 188)
     _draw_panel(screen, panel)
@@ -655,20 +749,43 @@ def draw_dialogue_box(screen, font, small_font, dialogue, elapsed=0.0):
         panel.y + 56,
         panel.width - 48,
     )
+    continue_keys = " / ".join(
+        (
+            display_action_binding(Action.INTERACT, key_bindings),
+            display_action_binding(Action.DIG, key_bindings),
+            "ENTER",
+            "Click",
+        )
+    )
+    pause_key = display_action_binding(Action.PAUSE, key_bindings)
+    close_keys = "ESC" if pause_key == "ESC" else f"ESC / {pause_key}"
     controls = (
-        "E / SPACE / Click: Continue"
+        f"{continue_keys}: Continue"
         if dialogue.page_number < len(dialogue.pages)
-        else "E / SPACE / Click / ESC: Close"
+        else f"{continue_keys} / {close_keys}: Close"
     )
-    controls_label = small_font.render(
+    control_lines = _wrap_text_lines(
+        small_font,
         controls,
-        True,
-        settings.HUD_TEXT_COLOR,
+        panel.width - 48,
     )
-    screen.blit(
-        controls_label,
-        controls_label.get_rect(bottomright=(panel.right - 24, panel.bottom - 12)),
-    )
+    control_surfaces = [
+        small_font.render(line, True, settings.HUD_TEXT_COLOR)
+        for line in control_lines
+    ]
+    control_line_height = small_font.get_linesize()
+    for index, control_surface in enumerate(control_surfaces):
+        screen.blit(
+            control_surface,
+            control_surface.get_rect(
+                bottomright=(
+                    panel.right - 24,
+                    panel.bottom - 12
+                    - (len(control_surfaces) - index - 1)
+                    * control_line_height,
+                )
+            ),
+        )
 
     if getattr(dialogue, "typing_complete", True):
         marker_alpha = 165 + round((math.sin(elapsed * 5) + 1) * 45)
@@ -690,6 +807,7 @@ def draw_collection_index(
     selected_index,
     mouse_position=None,
     pressed_position=None,
+    key_bindings=None,
 ):
     """Draw a mouse- and keyboard-browseable collection book."""
     overlay = get_overlay_surface(screen.get_size())
@@ -852,7 +970,9 @@ def draw_collection_index(
             screen.blit(condition_text, (condition_x + 24, condition_y))
 
     controls = small_font.render(
-        "Click an entry or use LEFT / RIGHT to browse    I / ESC: Close",
+        "Click an entry or use LEFT / RIGHT to browse    "
+        f"{display_action_binding(Action.OPEN_INVENTORY, key_bindings)} "
+        "/ ESC: Close",
         True,
         settings.HUD_TEXT_COLOR,
     )
@@ -873,6 +993,7 @@ def draw_story_journal(
     mouse_position=None,
     pressed_position=None,
     selected_tab="STORY",
+    key_bindings=None,
 ):
     """Draw one focused journal section without revealing locked discoveries."""
     overlay = get_overlay_surface(screen.get_size())
@@ -937,7 +1058,9 @@ def draw_story_journal(
         raise ValueError(f"Unknown story journal tab: {selected_tab!r}")
 
     controls = small_font.render(
-        "1-5 or LEFT / RIGHT: Browse sections     J / ESC: Close",
+        "1-5 or LEFT / RIGHT: Browse sections     "
+        f"{display_action_binding(Action.OPEN_JOURNAL, key_bindings)} "
+        "/ ESC: Close",
         True,
         settings.HUD_TEXT_COLOR,
     )
@@ -1318,6 +1441,7 @@ def draw_treasure_exchange(
     message_color=None,
     mouse_position=None,
     pressed_position=None,
+    key_bindings=None,
 ):
     """Draw the sellable backpack inventory and individual/Sell All actions."""
     overlay = get_overlay_surface(screen.get_size())
@@ -1417,7 +1541,9 @@ def draw_treasure_exchange(
         pressed_position,
     )
     controls = small_font.render(
-        "Click SELL 1 or SELL ALL  |  E: Sell all  |  ESC: Leave exchange",
+        "Click SELL 1 or SELL ALL  |  "
+        f"{display_action_binding(Action.INTERACT, key_bindings)}: Sell all  "
+        "|  ESC: Leave exchange",
         True,
         settings.HUD_TEXT_COLOR,
     )

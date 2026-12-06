@@ -512,7 +512,7 @@ class NightPersistenceTests(unittest.TestCase):
             monster_volume=0.5,
         )
 
-        self.assertEqual(len(SETTINGS_OPTIONS), 7)
+        self.assertEqual(len(SETTINGS_OPTIONS), 9)
         self.assertEqual(len(settings_slider_rects()), 4)
         self.assertLessEqual(
             settings_button_rects()[-1].bottom,

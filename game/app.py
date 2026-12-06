@@ -25,6 +25,22 @@ from game.house import (
     draw_house_prompt,
     sleep_button_rects,
 )
+from game.input_manager import (
+    Action,
+    BindingCaptureStatus,
+    CONTROL_ACTIONS,
+    InputManager,
+    display_action_binding,
+    display_key_name,
+)
+from game.mobile_controls import (
+    MOBILE_CONTROL_OPACITY_LEVELS,
+    MOBILE_CONTROL_SIZE_OPTIONS,
+    MobileControls,
+    default_mobile_control_settings,
+    is_mobile_controls_test_mode,
+    should_enable_mobile_controls,
+)
 from game.hud import (
     collection_close_button_rect,
     collection_entry_rects,
@@ -59,13 +75,22 @@ from game.menus import (
     PAUSE_OPTIONS,
     RESULT_OPTIONS,
     SETTINGS_OPTIONS,
+    MOBILE_CONTROLS_OPTIONS,
+    CONTROL_ACTION_LABELS,
+    controls_action_rects,
+    controls_button_rects,
+    draw_mobile_controls_layout_editor,
+    draw_mobile_controls_menu,
     draw_main_menu,
+    draw_controls_menu,
     draw_intro_screen,
     draw_new_game_confirmation,
     draw_pause_menu,
     draw_results_screen,
     draw_settings_menu,
     main_menu_button_rects,
+    mobile_controls_layout_button_rects,
+    mobile_controls_option_rects,
     new_game_confirmation_button_rects,
     pause_menu_button_rects,
     results_button_rects,
@@ -171,6 +196,10 @@ def run():
     selected_pause_index = 0
     selected_results_index = 0
     selected_settings_index = 0
+    selected_controls_index = 0
+    selected_mobile_controls_index = 0
+    controls_message = ""
+    mobile_controls_message = ""
     settings_return_state = "menu"
     particles_enabled = True
     message = ""
@@ -210,6 +239,26 @@ def run():
     footprint_side = 1
     dig_particle_timer = 0.0
     running = True
+    input_manager = InputManager(preferences.key_bindings)
+    mobile_controls_test_mode = is_mobile_controls_test_mode()
+    mobile_controls = MobileControls(
+        screen.get_size(),
+        enabled=should_enable_mobile_controls(),
+        testing_mode=mobile_controls_test_mode,
+        control_settings=preferences.mobile_control_settings,
+    )
+    input_manager.set_touch_handler(
+        mobile_controls.process_event,
+        mobile_controls.reset,
+    )
+
+    def sync_mobile_controls():
+        controls_active = (
+            app_state in ("playing", "house")
+            and not expanded_map
+        )
+        if mobile_controls.set_active(controls_active):
+            input_manager.clear_touch_states()
 
     def begin_session():
         nonlocal player, treasures, session, app_state
@@ -601,7 +650,9 @@ def run():
         preferences.save()
 
     def activate_settings_option(index):
-        nonlocal app_state, particles_enabled
+        nonlocal app_state, particles_enabled, selected_controls_index
+        nonlocal controls_message, selected_mobile_controls_index
+        nonlocal mobile_controls_message
         if index == 4:
             preferences.muted = not preferences.muted
             audio.apply_preferences(preferences)
@@ -609,7 +660,105 @@ def run():
         elif index == 5:
             particles_enabled = not particles_enabled
         elif index == 6:
+            selected_controls_index = 0
+            controls_message = (
+                "Saved keyboard bindings were invalid; defaults are active."
+                if preferences.key_bindings_invalid
+                else ""
+            )
+            app_state = "controls"
+        elif index == 7:
+            selected_mobile_controls_index = 0
+            mobile_controls_message = (
+                "Invalid saved mobile settings; defaults are active."
+                if preferences.mobile_control_settings_invalid
+                else ""
+            )
+            app_state = "mobile_controls"
+        elif index == 8:
             app_state = settings_return_state
+
+    def persist_mobile_control_settings():
+        preferences.set_mobile_control_settings(
+            mobile_controls.get_settings()
+        )
+        preferences.save()
+
+    def update_mobile_control_option(index, direction):
+        nonlocal mobile_controls_message
+        control_settings = mobile_controls.get_settings()
+        if index == 0:
+            option_values = MOBILE_CONTROL_SIZE_OPTIONS
+            setting_name = "joystick_size"
+        elif index == 1:
+            option_values = MOBILE_CONTROL_SIZE_OPTIONS
+            setting_name = "button_size"
+        elif index == 2:
+            option_values = MOBILE_CONTROL_OPACITY_LEVELS
+            setting_name = "opacity"
+        else:
+            return
+
+        current_index = option_values.index(control_settings[setting_name])
+        control_settings[setting_name] = option_values[
+            (current_index + direction) % len(option_values)
+        ]
+        mobile_controls.configure(control_settings)
+        persist_mobile_control_settings()
+        mobile_controls_message = ""
+
+    def restore_mobile_control_layout():
+        nonlocal mobile_controls_message
+        preferences.restore_default_mobile_control_layout()
+        mobile_controls.configure(preferences.mobile_control_settings)
+        mobile_controls_message = (
+            "Default mobile-control sizes and layout restored."
+        )
+
+    def begin_mobile_layout_edit():
+        nonlocal app_state
+        input_manager.clear()
+        mobile_controls.begin_layout_edit()
+        app_state = "mobile_controls_layout"
+
+    def finish_mobile_layout_edit(save_layout):
+        nonlocal app_state, mobile_controls_message
+        if save_layout:
+            preferences.set_mobile_control_settings(
+                mobile_controls.finish_layout_edit()
+            )
+            preferences.save()
+            mobile_controls_message = "Mobile-control layout saved."
+        else:
+            mobile_controls.cancel_layout_edit()
+            mobile_controls_message = "Layout edits discarded."
+        input_manager.clear()
+        app_state = "mobile_controls"
+
+    def activate_mobile_controls_option(index):
+        nonlocal app_state
+        if index < 3:
+            update_mobile_control_option(index, 1)
+        elif index == 3:
+            begin_mobile_layout_edit()
+        elif index == 4:
+            restore_mobile_control_layout()
+        elif index == 5:
+            app_state = "settings"
+
+    def begin_binding_capture(action):
+        nonlocal controls_message
+        input_manager.begin_binding_capture(action)
+        controls_message = (
+            f"Press a key for {CONTROL_ACTION_LABELS[action]}. "
+            "Escape cancels."
+        )
+
+    def restore_keyboard_bindings():
+        nonlocal controls_message
+        input_manager.reset_bindings()
+        preferences.restore_default_key_bindings()
+        controls_message = "Default keyboard bindings restored."
 
     def clicked_button_index(rectangles, position):
         index = button_at(rectangles, position)
@@ -687,15 +836,92 @@ def run():
                 record_dawn_progress(day_night.dawns_crossed_last_advance)
         wildlife.update(delta_time * day_night.wildlife_activity)
 
+        input_manager.begin_frame()
+        sync_mobile_controls()
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
                 continue
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
+            if app_state == "mobile_controls_layout":
+                if event.type == pygame.WINDOWFOCUSLOST:
+                    mobile_controls.cancel_layout_edit()
+                    input_manager.clear()
+                    expanded_map = False
+                    app_state = "mobile_controls"
+                    continue
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        finish_mobile_layout_edit(False)
+                    elif event.key in (
+                        pygame.K_RETURN,
+                        pygame.K_KP_ENTER,
+                        pygame.K_SPACE,
+                    ):
+                        finish_mobile_layout_edit(True)
+                    continue
+                if event.type == pygame.FINGERDOWN:
+                    position = (
+                        round(event.x * settings.WINDOW_WIDTH),
+                        round(event.y * settings.WINDOW_HEIGHT),
+                    )
+                    button_index = button_at(
+                        mobile_controls_layout_button_rects(),
+                        position,
+                    )
+                    if button_index == 0:
+                        finish_mobile_layout_edit(True)
+                        continue
+                    if button_index == 1:
+                        finish_mobile_layout_edit(False)
+                        continue
+                if mobile_controls.process_layout_event(event):
+                    continue
+                if event.type in (
+                    pygame.FINGERDOWN,
+                    pygame.FINGERMOTION,
+                    pygame.FINGERUP,
+                ):
+                    continue
+            mouse_event_consumed, touch_event = (
+                mobile_controls.process_mouse_event(event)
+            )
+            if mouse_event_consumed:
+                if touch_event is None:
+                    continue
+                event = touch_event
+            input_event = input_manager.process_event(event)
+            if event.type == pygame.WINDOWFOCUSLOST:
+                expanded_map = False
+                continue
+            if input_event.binding_capture_status is not None:
+                if (
+                    input_event.binding_capture_status
+                    == BindingCaptureStatus.ASSIGNED
+                ):
+                    action = input_event.binding_action
+                    preferences.set_key_bindings(input_manager.key_bindings)
+                    preferences.save()
+                    controls_message = (
+                        f"{CONTROL_ACTION_LABELS[action]} set to "
+                        f"{display_key_name(input_manager.binding_for(action)[0])}."
+                    )
+                elif (
+                    input_event.binding_capture_status
+                    == BindingCaptureStatus.CANCELLED
+                ):
+                    controls_message = "Rebinding cancelled."
+                elif (
+                    input_event.binding_capture_status
+                    == BindingCaptureStatus.REJECTED
+                ):
+                    controls_message = input_event.binding_message
+                continue
+            pressed_actions = input_event.pressed_actions
+            if Action.OPEN_MAP in pressed_actions:
                 if app_state == "playing":
                     expanded_map = True
                 continue
-            if event.type == pygame.KEYUP and event.key == pygame.K_TAB:
+            if Action.OPEN_MAP in input_event.released_actions:
                 expanded_map = False
                 continue
             if event.type == pygame.MOUSEMOTION:
@@ -841,6 +1067,42 @@ def run():
                                         )
                                 else:
                                     activate_settings_option(clicked_index)
+                    elif app_state == "controls":
+                        clicked_index = clicked_button_index(
+                            controls_action_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            selected_controls_index = clicked_index
+                            begin_binding_capture(
+                                CONTROL_ACTIONS[clicked_index]
+                            )
+                        else:
+                            clicked_index = clicked_button_index(
+                                controls_button_rects(),
+                                event.pos,
+                            )
+                            if clicked_index == 0:
+                                restore_keyboard_bindings()
+                            elif clicked_index == 1:
+                                app_state = "settings"
+                    elif app_state == "mobile_controls":
+                        clicked_index = clicked_button_index(
+                            mobile_controls_option_rects(),
+                            event.pos,
+                        )
+                        if clicked_index is not None:
+                            selected_mobile_controls_index = clicked_index
+                            activate_mobile_controls_option(clicked_index)
+                    elif app_state == "mobile_controls_layout":
+                        clicked_index = clicked_button_index(
+                            mobile_controls_layout_button_rects(),
+                            event.pos,
+                        )
+                        if clicked_index == 0:
+                            finish_mobile_layout_edit(True)
+                        elif clicked_index == 1:
+                            finish_mobile_layout_edit(False)
                     elif app_state == "collection":
                         if click_started_and_ended(
                             collection_close_button_rect(),
@@ -958,23 +1220,39 @@ def run():
                     mouse_down_position = None
                 continue
             if event.type != pygame.KEYDOWN:
-                continue
+                if (
+                    event.type == pygame.FINGERDOWN
+                    and app_state in ("playing", "house")
+                    and not expanded_map
+                    and pressed_actions.intersection(
+                        (Action.INTERACT, Action.DIG)
+                    )
+                ):
+                    event = pygame.event.Event(
+                        pygame.KEYDOWN,
+                        key=None,
+                    )
+                else:
+                    continue
 
+            cancel_pressed = (
+                event.key == pygame.K_ESCAPE
+                or Action.PAUSE in pressed_actions
+            )
             if active_dialogue is not None:
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     active_dialogue = None
-                elif event.key in (
-                    pygame.K_e,
-                    pygame.K_SPACE,
-                    pygame.K_RETURN,
-                    pygame.K_KP_ENTER,
+                elif (
+                    Action.INTERACT in pressed_actions
+                    or Action.DIG in pressed_actions
+                    or event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
                 ):
                     advance_dialogue()
                 continue
 
-            if event.key == pygame.K_F3:
+            if Action.TOGGLE_DEBUG in pressed_actions:
                 collision_debug = not collision_debug
-            elif event.key == pygame.K_m:
+            elif Action.TOGGLE_MINIMAP in pressed_actions:
                 minimap_visible = not minimap_visible
             elif app_state == "menu":
                 if event.key == pygame.K_UP:
@@ -988,7 +1266,7 @@ def run():
                 elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     activate_menu_option(selected_menu_index)
             elif app_state == "new_game_confirmation":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     activate_new_game_confirmation(1)
                 elif event.key == pygame.K_UP:
                     selected_new_game_confirmation_index = (
@@ -1003,7 +1281,7 @@ def run():
                         selected_new_game_confirmation_index
                     )
             elif app_state == "sleep_confirmation":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     activate_sleep_option(1)
                 elif event.key == pygame.K_UP:
                     selected_sleep_option_index = (
@@ -1012,14 +1290,15 @@ def run():
                 elif event.key in (
                     pygame.K_RETURN,
                     pygame.K_KP_ENTER,
-                    pygame.K_SPACE,
                 ):
                     activate_sleep_option(selected_sleep_option_index)
+                elif event.key == pygame.K_SPACE:
+                    activate_sleep_option(selected_sleep_option_index)
             elif app_state == "house":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     app_state = "paused"
                     selected_pause_index = 0
-                elif event.key == pygame.K_e:
+                elif Action.INTERACT in pressed_actions:
                     if house.near_bed(player.collision_rect):
                         if day_night.is_night:
                             selected_sleep_option_index = 0
@@ -1036,7 +1315,7 @@ def run():
                         camera.initialized = False
                         camera.follow(player.rect, 0, world.bounds)
             elif app_state == "playing":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     if bonfire_system.placement_mode:
                         bonfire_system.cancel_placement()
                     else:
@@ -1044,7 +1323,7 @@ def run():
                         selected_pause_index = 0
                         dig_progress = 0
                         dig_attempted = False
-                elif event.key == pygame.K_b:
+                elif Action.OPEN_BONFIRE in pressed_actions:
                     if bonfire_system.placement_mode:
                         bonfire_system.cancel_placement()
                         message = "Bonfire placement cancelled."
@@ -1071,14 +1350,14 @@ def run():
                             message = "That is not a safe place for a bonfire."
                             message_color = settings.CONDITION_COLORS["Unusable"]
                         message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
-                elif event.key == pygame.K_i:
+                elif Action.OPEN_INVENTORY in pressed_actions:
                     overlay_return_state = "playing"
                     app_state = "collection"
-                elif event.key == pygame.K_j:
+                elif Action.OPEN_JOURNAL in pressed_actions:
                     overlay_return_state = "playing"
                     app_state = "story"
                 elif (
-                    event.key == pygame.K_e
+                    Action.INTERACT in pressed_actions
                     and house.near_entrance(player.collision_rect)
                 ):
                     house.enter(player)
@@ -1087,7 +1366,7 @@ def run():
                     dig_progress = 0
                     dig_attempted = False
                     app_state = "house"
-                elif event.key == pygame.K_e:
+                elif Action.INTERACT in pressed_actions:
                     interaction_message = bonfire_system.interact(
                         player.collision_rect
                     )
@@ -1169,7 +1448,7 @@ def run():
                                         settings.TREASURE_FOUND_MESSAGE_DURATION
                                     )
             elif app_state == "paused":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     app_state = "playing"
                 elif event.key in (pygame.K_UP, pygame.K_DOWN):
                     direction = 1 if event.key == pygame.K_DOWN else -1
@@ -1179,7 +1458,7 @@ def run():
                 elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     activate_pause_option(selected_pause_index)
             elif app_state == "results":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     return_to_main_menu()
                 elif event.key in (pygame.K_UP, pygame.K_DOWN):
                     direction = 1 if event.key == pygame.K_DOWN else -1
@@ -1189,7 +1468,7 @@ def run():
                 elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     activate_results_option(selected_results_index)
             elif app_state == "settings":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     app_state = settings_return_state
                 elif event.key in (pygame.K_DOWN, pygame.K_UP):
                     direction = 1 if event.key == pygame.K_DOWN else -1
@@ -1203,14 +1482,59 @@ def run():
                             selected_settings_index,
                             direction,
                         )
+                elif (
+                    event.key
+                    in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
+                ):
+                    activate_settings_option(selected_settings_index)
+            elif app_state == "controls":
+                if cancel_pressed:
+                    app_state = "settings"
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_controls_index = (
+                        selected_controls_index + direction
+                    ) % (len(CONTROL_ACTIONS) + 2)
                 elif event.key in (
                     pygame.K_RETURN,
                     pygame.K_KP_ENTER,
                     pygame.K_SPACE,
                 ):
-                    activate_settings_option(selected_settings_index)
+                    if selected_controls_index < len(CONTROL_ACTIONS):
+                        begin_binding_capture(
+                            CONTROL_ACTIONS[selected_controls_index]
+                        )
+                    elif selected_controls_index == len(CONTROL_ACTIONS):
+                        restore_keyboard_bindings()
+                    else:
+                        app_state = "settings"
+            elif app_state == "mobile_controls":
+                if cancel_pressed:
+                    app_state = "settings"
+                elif event.key in (pygame.K_UP, pygame.K_DOWN):
+                    direction = 1 if event.key == pygame.K_DOWN else -1
+                    selected_mobile_controls_index = (
+                        selected_mobile_controls_index + direction
+                    ) % len(MOBILE_CONTROLS_OPTIONS)
+                elif event.key in (pygame.K_LEFT, pygame.K_RIGHT):
+                    direction = 1 if event.key == pygame.K_RIGHT else -1
+                    update_mobile_control_option(
+                        selected_mobile_controls_index,
+                        direction,
+                    )
+                elif event.key in (
+                    pygame.K_RETURN,
+                    pygame.K_KP_ENTER,
+                    pygame.K_SPACE,
+                ):
+                    activate_mobile_controls_option(
+                        selected_mobile_controls_index
+                    )
             elif app_state == "collection":
-                if event.key in (pygame.K_i, pygame.K_ESCAPE):
+                if (
+                    Action.OPEN_INVENTORY in pressed_actions
+                    or cancel_pressed
+                ):
                     close_overlay()
                 elif event.key in (pygame.K_RIGHT, pygame.K_DOWN):
                     selected_item_index = (
@@ -1221,7 +1545,10 @@ def run():
                         (selected_item_index - 2) % len(TREASURE_CATALOG) + 1
                     )
             elif app_state == "story":
-                if event.key in (pygame.K_j, pygame.K_ESCAPE):
+                if (
+                    Action.OPEN_JOURNAL in pressed_actions
+                    or cancel_pressed
+                ):
                     close_overlay()
                 elif event.key in (
                     pygame.K_LEFT,
@@ -1252,12 +1579,12 @@ def run():
                             event.key - pygame.K_1
                         ]
             elif app_state == "exchange":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     close_overlay()
-                elif event.key == pygame.K_e:
+                elif Action.INTERACT in pressed_actions:
                     sell_all_treasures()
             elif app_state == "wardrobe":
-                if event.key in (pygame.K_c, pygame.K_ESCAPE):
+                if event.key == pygame.K_c or cancel_pressed:
                     close_overlay()
                 elif event.key in (pygame.K_DOWN, pygame.K_UP):
                     direction = 1 if event.key == pygame.K_DOWN else -1
@@ -1288,7 +1615,7 @@ def run():
                     )
                     customization_message_color = settings.HUD_TEXT_COLOR
             elif app_state == "shop":
-                if event.key == pygame.K_ESCAPE:
+                if cancel_pressed:
                     close_overlay()
                 elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
                     selected_upgrade_index = (
@@ -1301,17 +1628,19 @@ def run():
                 elif event.key == pygame.K_SPACE:
                     purchase_upgrade()
 
+        sync_mobile_controls()
         if (
             running
             and app_state == "playing"
             and active_dialogue is None
         ):
-            keys = pygame.key.get_pressed()
-            action = "digging" if keys[pygame.K_SPACE] else "searching"
-            detector_active = not keys[pygame.K_SPACE]
+            movement_input = input_manager.movement_vector()
+            digging = input_manager.is_held(Action.DIG)
+            action = "digging" if digging else "searching"
+            detector_active = not digging
             previous_player_position = player.position.copy()
             player.update(
-                keys,
+                movement_input,
                 delta_time,
                 world.bounds,
                 world.solid_rects,
@@ -1340,7 +1669,7 @@ def run():
                 ):
                     story_notification_queue.append(location.notification)
                     add_story_artifacts(location.reward_artifacts)
-            if keys[pygame.K_SPACE] and not dig_attempted:
+            if digging and not dig_attempted:
                 backpack_capacity = int(
                     progression.current_upgrade("backpack").value
                 )
@@ -1515,10 +1844,10 @@ def run():
                         )
                         dig_progress = 0
                         dig_attempted = True
-            elif not keys[pygame.K_SPACE]:
+            elif not digging:
                 dig_progress = 0
                 dig_attempted = False
-            digging_active = keys[pygame.K_SPACE] and dig_progress > 0
+            digging_active = digging and dig_progress > 0
             if app_state == "playing":
                 previous_snake_state = sand_snake.state
                 snake_was_attacking = sand_snake.attack_active
@@ -1569,10 +1898,9 @@ def run():
                     dig_attempted = False
                     message = ""
         elif app_state == "house":
-            keys = pygame.key.get_pressed()
             previous_player_position = player.position.copy()
             player.update(
-                keys,
+                input_manager.movement_vector(),
                 delta_time,
                 house.INTERIOR_BOUNDS,
                 house.interior_solids,
@@ -1678,6 +2006,7 @@ def run():
                 if story_notification:
                     story_notification_timer = 4.0
 
+        sync_mobile_controls()
         pressed_position = mouse_down_position
         if (
             pressed_position is None
@@ -1696,14 +2025,32 @@ def run():
                     prompt = message
                 elif house.near_bed(player.collision_rect):
                     prompt = (
-                        "E: Sleep in bed"
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        "Sleep in bed"
                         if day_night.is_night
                         else "You can sleep here after nightfall."
                     )
                 elif house.near_exit(player.collision_rect):
-                    prompt = "E: Exit the cottage"
+                    prompt = (
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        "Exit the cottage"
+                    )
                 else:
-                    prompt = "WASD / Arrows: Move  |  E: Use the bed or door"
+                    move_keys = ", ".join(
+                        f"{direction}: "
+                        f"{display_action_binding(action, input_manager.key_bindings)}"
+                        for direction, action in (
+                            ("LEFT", Action.MOVE_LEFT),
+                            ("RIGHT", Action.MOVE_RIGHT),
+                            ("UP", Action.MOVE_UP),
+                            ("DOWN", Action.MOVE_DOWN),
+                        )
+                    )
+                    prompt = (
+                        f"Move ({move_keys})  |  "
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        "Use the bed or door"
+                    )
                 draw_house_prompt(screen, font, prompt)
         elif player is not None:
             sand_snake.draw_trail(screen, camera)
@@ -1865,6 +2212,7 @@ def run():
                 ),
                 compass_bearing=compass_bearing,
                 weather=day_night.weather,
+                key_bindings=input_manager.key_bindings,
             )
             mission = story_journal.current_milestone
             mission_objectives = {
@@ -1898,6 +2246,7 @@ def run():
                     small_font,
                     active_dialogue,
                     elapsed,
+                    input_manager.key_bindings,
                 )
         else:
             world.draw_objects(
@@ -1958,6 +2307,7 @@ def run():
                 selected_item_index,
                 mouse_position,
                 pressed_position,
+                key_bindings=input_manager.key_bindings,
             )
         elif app_state == "story":
             draw_story_journal(
@@ -1969,6 +2319,7 @@ def run():
                 mouse_position,
                 pressed_position,
                 selected_story_journal_tab,
+                key_bindings=input_manager.key_bindings,
             )
         elif app_state == "exchange":
             draw_treasure_exchange(
@@ -1982,6 +2333,7 @@ def run():
                 shop_message_color,
                 mouse_position,
                 pressed_position,
+                key_bindings=input_manager.key_bindings,
             )
         elif app_state == "shop":
             draw_shop(
@@ -2021,6 +2373,7 @@ def run():
                 selected_pause_index,
                 mouse_position,
                 pressed_position,
+                key_bindings=input_manager.key_bindings,
             )
         elif app_state == "results":
             draw_results_screen(
@@ -2032,6 +2385,7 @@ def run():
                 selected_results_index,
                 mouse_position,
                 pressed_position,
+                key_bindings=input_manager.key_bindings,
             )
         elif app_state == "settings":
             draw_settings_menu(
@@ -2048,6 +2402,40 @@ def run():
                 ambient_volume=preferences.ambient_volume,
                 monster_volume=preferences.monster_volume,
                 muted=preferences.muted,
+            )
+        elif app_state == "controls":
+            draw_controls_menu(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_controls_index,
+                input_manager.key_bindings,
+                input_manager.capturing_action,
+                mouse_position,
+                pressed_position,
+                controls_message,
+            )
+        elif app_state == "mobile_controls":
+            draw_mobile_controls_menu(
+                screen,
+                font,
+                small_font,
+                title_font,
+                selected_mobile_controls_index,
+                mobile_controls.get_settings(),
+                mouse_position,
+                pressed_position,
+                mobile_controls_message,
+            )
+        elif app_state == "mobile_controls_layout":
+            draw_mobile_controls_layout_editor(
+                screen,
+                font,
+                small_font,
+                title_font,
+                mouse_position,
+                pressed_position,
             )
         if app_state == "sleep_transition":
             progress = min(
@@ -2076,6 +2464,15 @@ def run():
             elapsed,
             mouse_down_position is not None,
         )
+        if mobile_controls.active:
+            mobile_controls.draw(screen, small_font)
+        elif app_state == "mobile_controls_layout":
+            mobile_controls.draw(
+                screen,
+                small_font,
+                preview=True,
+                editing=True,
+            )
         if expanded_map:
             draw_expanded_map(
                 screen,
@@ -2084,6 +2481,7 @@ def run():
                 elapsed,
                 explored_map_cells,
                 mission.title if mission is not None else "Explore the island",
+                input_manager.key_bindings,
             )
         pygame.display.flip()
 

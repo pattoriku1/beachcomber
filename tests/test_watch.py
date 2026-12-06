@@ -136,6 +136,12 @@ class WatchDiscoveryTests(unittest.TestCase):
                 rendered_text.append(text)
                 return pygame_font.render(text, *args)
 
+            def size(self, text):
+                return pygame_font.size(text)
+
+            def get_linesize(self):
+                return pygame_font.get_linesize()
+
         def draw_hud(time_label=None):
             draw_game_hud(
                 screen,

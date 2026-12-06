@@ -159,13 +159,9 @@ class HouseTests(unittest.TestCase):
             )
         )
 
-        class Keys:
-            def __getitem__(self, key):
-                return key in (pygame.K_d, pygame.K_RIGHT)
-
         previous_position = player.position.copy()
         player.update(
-            Keys(),
+            pygame.Vector2(1, 0),
             0.25,
             house.INTERIOR_BOUNDS,
             house.interior_solids,
@@ -344,18 +340,28 @@ class HouseTests(unittest.TestCase):
                     return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
                 if frame == 2 and active_player is not None:
                     active_player.set_position((200, 300))
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+                    return [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ]
                 if frame == 3:
                     state["daytime_sleep_denied"] = (
                         state["confirmations"] == 0
                     )
                     cycles[0].total_game_seconds = 22 * 3600
                     active_player.set_position((200, 300))
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+                    return [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ]
                 if frame == 5:
                     state["after_cancel_time"] = cycles[0].total_game_seconds
                     active_player.set_position((200, 300))
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+                    return [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_ESCAPE),
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ]
                 if frame == 4:
                     state["cancel_time"] = cycles[0].total_game_seconds
                     return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]
@@ -365,7 +371,11 @@ class HouseTests(unittest.TestCase):
                     state["calls_during_sleep"].append(state["monster_calls"])
                 if frame == 10 and active_player is not None:
                     active_player.set_position(PlayerHouse.INTERIOR_SPAWN)
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+                    return [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN),
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ]
                 if frame == 11:
                     state["exited_house"] = not worlds[0].player_house.inside
                     return [pygame.event.Event(pygame.QUIT)]

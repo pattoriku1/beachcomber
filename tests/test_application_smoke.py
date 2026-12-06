@@ -227,28 +227,46 @@ class ApplicationSmokeTests(unittest.TestCase):
                     self.assertEqual(sessions[0].end_reason, "caught")
 
                 events = {
-                    0: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
-                    1: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j),
-                    2: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
-                    3: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
-                    4: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
-                    5: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    0: [
+                        pygame.event.Event(
+                            pygame.KEYDOWN,
+                            key=pygame.K_RETURN,
+                        ),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE),
+                    ],
+                    1: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_SPACE),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j),
+                    ],
+                    2: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_j),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT),
+                    ],
+                    3: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_RIGHT),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ],
+                    4: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_ESCAPE),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE),
+                    ],
+                    5: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                    ],
                     6: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_b),
                     7: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
-                    42: pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
+                    42: [
+                        pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
+                    ],
                     43: pygame.event.Event(pygame.QUIT),
                 }
                 event = events.get(frame)
-                return [event] if event is not None else []
-
-            class PressedKeys:
-                def __getitem__(self, key):
-                    frame = state["frame"]
-                    if key == pygame.K_SPACE:
-                        return frame == 0
-                    if key == pygame.K_RIGHT:
-                        return frame == 2
-                    return False
+                if event is None:
+                    return []
+                return event if isinstance(event, list) else [event]
 
             real_draw_story = beachcomber_app.draw_story_journal
             real_draw_dialogue = beachcomber_app.draw_dialogue_box
@@ -354,13 +372,6 @@ class ApplicationSmokeTests(unittest.TestCase):
                 )
                 patches.enter_context(
                     patch.object(pygame.event, "get", side_effect=next_events)
-                )
-                patches.enter_context(
-                    patch.object(
-                        pygame.key,
-                        "get_pressed",
-                        side_effect=PressedKeys,
-                    )
                 )
                 try:
                     beachcomber_app.run()

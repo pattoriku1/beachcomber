@@ -38,7 +38,7 @@ class Player:
 
     def update(
         self,
-        pressed_keys,
+        movement_input,
         delta_time,
         world_bounds=None,
         solid_rects=(),
@@ -53,16 +53,7 @@ class Player:
                 settings.WORLD_HEIGHT,
             )
 
-        direction = pygame.Vector2(0, 0)
-
-        if pressed_keys[pygame.K_a] or pressed_keys[pygame.K_LEFT]:
-            direction.x -= 1
-        if pressed_keys[pygame.K_d] or pressed_keys[pygame.K_RIGHT]:
-            direction.x += 1
-        if pressed_keys[pygame.K_w] or pressed_keys[pygame.K_UP]:
-            direction.y -= 1
-        if pressed_keys[pygame.K_s] or pressed_keys[pygame.K_DOWN]:
-            direction.y += 1
+        direction = pygame.Vector2(movement_input)
 
         if direction.length_squared() > 0:
             direction = direction.normalize()

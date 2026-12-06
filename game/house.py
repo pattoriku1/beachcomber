@@ -24,15 +24,41 @@ def sleep_button_rects():
 
 
 def draw_house_prompt(screen, font, text):
-    label = font.render(text, True, settings.HUD_TEXT_COLOR)
-    label_rect = label.get_rect(
-        midbottom=(settings.WINDOW_WIDTH // 2, settings.WINDOW_HEIGHT - 32)
+    lines = []
+    line = ""
+    max_width = settings.WINDOW_WIDTH - 48
+    for word in text.split():
+        candidate = f"{line} {word}".strip()
+        if line and font.size(candidate)[0] > max_width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+
+    labels = [font.render(line, True, settings.HUD_TEXT_COLOR) for line in lines]
+    panel = pygame.Rect(
+        0,
+        0,
+        max(label.get_width() for label in labels) + 24,
+        len(labels) * font.get_linesize() + 12,
     )
-    panel = label_rect.inflate(24, 12)
+    panel.midbottom = (
+        settings.WINDOW_WIDTH // 2,
+        settings.WINDOW_HEIGHT - 32,
+    )
     pygame.draw.rect(screen, settings.HUD_PANEL_SHADOW_COLOR, panel.move(3, 3))
     pygame.draw.rect(screen, settings.HUD_PANEL_BORDER_COLOR, panel)
     pygame.draw.rect(screen, settings.HUD_PANEL_COLOR, panel.inflate(-4, -4))
-    screen.blit(label, label_rect)
+    for index, label in enumerate(labels):
+        screen.blit(
+            label,
+            (
+                panel.centerx - label.get_width() // 2,
+                panel.y + 6 + index * font.get_linesize(),
+            ),
+        )
 
 
 @lru_cache(maxsize=4)

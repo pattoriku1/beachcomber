@@ -4,10 +4,20 @@ import json
 from pathlib import Path
 
 from game import settings
+from game.input_manager import (
+    default_key_bindings,
+    deserialize_key_bindings,
+    normalize_key_bindings,
+    serialize_key_bindings,
+)
+from game.mobile_controls import (
+    default_mobile_control_settings,
+    normalize_mobile_control_settings,
+)
 
 
 class GamePreferences:
-    """Load, validate, and save the user's audio preferences."""
+    """Load, validate, and save audio and control preferences."""
 
     def __init__(self, save_path=None):
         project_folder = Path(__file__).resolve().parent.parent
@@ -21,9 +31,16 @@ class GamePreferences:
         self.ambient_volume = settings.DEFAULT_AMBIENT_VOLUME
         self.monster_volume = settings.DEFAULT_MONSTER_VOLUME
         self.muted = False
+        self.key_bindings = default_key_bindings()
+        self.key_bindings_invalid = False
+        self.mobile_control_settings = default_mobile_control_settings()
+        self.mobile_control_settings_invalid = False
         self._load()
 
     def save(self):
+        self.mobile_control_settings = normalize_mobile_control_settings(
+            self.mobile_control_settings
+        )
         save_data = {
             "version": 1,
             "master_volume": self.master_volume,
@@ -31,6 +48,8 @@ class GamePreferences:
             "ambient_volume": self.ambient_volume,
             "monster_volume": self.monster_volume,
             "muted": self.muted,
+            "key_bindings": serialize_key_bindings(self.key_bindings),
+            "mobile_controls": self.mobile_control_settings,
         }
         temporary_path = self.save_path.with_suffix(
             self.save_path.suffix + ".tmp"
@@ -41,6 +60,32 @@ class GamePreferences:
             encoding="utf-8",
         )
         temporary_path.replace(self.save_path)
+        self.key_bindings_invalid = False
+        self.mobile_control_settings_invalid = False
+
+    def set_key_bindings(self, key_bindings):
+        """Set validated keyboard bindings for the application input manager."""
+        self.key_bindings = normalize_key_bindings(key_bindings)
+        self.key_bindings_invalid = False
+
+    def restore_default_key_bindings(self):
+        """Restore and persist the original keyboard controls."""
+        self.key_bindings = default_key_bindings()
+        self.save()
+
+    def set_mobile_control_settings(self, control_settings):
+        """Set validated mobile control size, opacity, and layout preferences."""
+        self.mobile_control_settings = normalize_mobile_control_settings(
+            control_settings
+        )
+        self.mobile_control_settings_invalid = False
+
+    def restore_default_mobile_control_layout(self):
+        """Reset mobile control sizes and positions without changing opacity."""
+        defaults = default_mobile_control_settings()
+        defaults["opacity"] = self.mobile_control_settings["opacity"]
+        self.set_mobile_control_settings(defaults)
+        self.save()
 
     def _load(self):
         if not self.save_path.exists():
@@ -86,3 +131,19 @@ class GamePreferences:
         self.ambient_volume = float(ambient_volume)
         self.monster_volume = float(monster_volume)
         self.muted = muted
+        if "key_bindings" in save_data:
+            try:
+                self.key_bindings = deserialize_key_bindings(
+                    save_data["key_bindings"]
+                )
+            except ValueError:
+                self.key_bindings = default_key_bindings()
+                self.key_bindings_invalid = True
+        if "mobile_controls" in save_data:
+            try:
+                self.mobile_control_settings = normalize_mobile_control_settings(
+                    save_data["mobile_controls"]
+                )
+            except ValueError:
+                self.mobile_control_settings = default_mobile_control_settings()
+                self.mobile_control_settings_invalid = True

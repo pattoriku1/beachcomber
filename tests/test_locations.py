@@ -123,12 +123,13 @@ class HiddenLocationTests(unittest.TestCase):
         self.assertTrue(hidden_prop_solids)
         self.assertFalse(any(rect in world.solid_rects for rect in hidden_prop_solids))
 
-        class UpKeys:
-            def __getitem__(self, key):
-                return key in (pygame.K_w, pygame.K_UP)
-
         for _ in range(12):
-            player.update(UpKeys(), 1 / 30, world.bounds, world.solid_rects)
+            player.update(
+                pygame.Vector2(0, -1),
+                1 / 30,
+                world.bounds,
+                world.solid_rects,
+            )
         self.assertLess(player.collision_rect.top, bounds.bottom)
 
         world.set_unlocked_locations({"forgotten_cove"})

@@ -5,6 +5,12 @@ import math
 import pygame
 
 from game import settings
+from game.input_manager import (
+    CONTROL_ACTIONS,
+    Action,
+    display_action_binding,
+    display_key_name,
+)
 from game.ui import draw_button, get_overlay_surface
 
 
@@ -31,8 +37,32 @@ SETTINGS_OPTIONS = (
     "Monster Volume",
     "Mute Audio",
     "Floating Particles",
+    "Controls",
+    "Mobile Controls",
     "Back",
 )
+MOBILE_CONTROLS_OPTIONS = (
+    "Joystick Size",
+    "Button Size",
+    "Opacity",
+    "Edit Control Layout",
+    "Reset Layout to Defaults",
+    "Back",
+)
+CONTROL_ACTION_LABELS = {
+    Action.MOVE_LEFT: "Move Left",
+    Action.MOVE_RIGHT: "Move Right",
+    Action.MOVE_UP: "Move Up",
+    Action.MOVE_DOWN: "Move Down",
+    Action.INTERACT: "Interact",
+    Action.DIG: "Dig / Search",
+    Action.OPEN_MAP: "Open Map",
+    Action.TOGGLE_MINIMAP: "Toggle Minimap",
+    Action.OPEN_INVENTORY: "Open Inventory",
+    Action.OPEN_JOURNAL: "Open Journal",
+    Action.OPEN_BONFIRE: "Open Bonfire",
+    Action.PAUSE: "Pause",
+}
 
 
 def main_menu_button_rects():
@@ -85,6 +115,65 @@ def settings_slider_rects():
     return tuple(
         pygame.Rect(rect.right - 278, rect.centery - 6, 168, 12)
         for rect in settings_button_rects()[:4]
+    )
+
+
+def _draw_wrapped_controls(screen, font, text, center, bottom, max_width):
+    lines = []
+    line = ""
+    for word in text.split():
+        candidate = f"{line} {word}".strip()
+        if line and font.size(candidate)[0] > max_width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+
+    line_height = font.get_linesize()
+    for index, line in enumerate(lines):
+        label = font.render(line, True, settings.HUD_TEXT_COLOR)
+        screen.blit(
+            label,
+            label.get_rect(
+                midbottom=(
+                    center,
+                    bottom - (len(lines) - index - 1) * line_height,
+                )
+            ),
+        )
+
+
+def controls_action_rects():
+    panel = pygame.Rect(200, 20, 880, 680)
+    return tuple(
+        pygame.Rect(panel.x + 42, panel.y + 70 + index * 40, panel.width - 84, 36)
+        for index in range(len(CONTROL_ACTIONS))
+    )
+
+
+def controls_button_rects():
+    panel = pygame.Rect(200, 20, 880, 680)
+    return (
+        pygame.Rect(panel.x + 190, panel.bottom - 100, 220, 48),
+        pygame.Rect(panel.x + 470, panel.bottom - 100, 220, 48),
+    )
+
+
+def mobile_controls_option_rects():
+    panel = pygame.Rect(200, 40, 880, 640)
+    return tuple(
+        pygame.Rect(panel.x + 42, panel.y + 88 + index * 68, panel.width - 84, 54)
+        for index in range(len(MOBILE_CONTROLS_OPTIONS))
+    )
+
+
+def mobile_controls_layout_button_rects():
+    panel = pygame.Rect(200, 20, 880, 680)
+    return (
+        pygame.Rect(panel.x + 200, panel.bottom - 88, 200, 48),
+        pygame.Rect(panel.x + 480, panel.bottom - 88, 200, 48),
     )
 
 
@@ -384,6 +473,7 @@ def draw_pause_menu(
     selected_index,
     mouse_position=None,
     pressed_position=None,
+    key_bindings=None,
 ):
     """Draw Resume, Main Menu, and Quit over a paused game."""
     overlay = get_overlay_surface(screen.get_size())
@@ -405,14 +495,15 @@ def draw_pause_menu(
         pressed_position,
     )
 
-    controls = small_font.render(
-        "UP / DOWN: Select    ENTER: Choose    ESC: Resume",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(
-        controls,
-        controls.get_rect(midbottom=(panel.centerx, panel.bottom - 18)),
+    pause_key = display_action_binding(Action.PAUSE, key_bindings)
+    resume_keys = "ESC" if pause_key == "ESC" else f"ESC / {pause_key}"
+    _draw_wrapped_controls(
+        screen,
+        small_font,
+        f"UP / DOWN: Select    ENTER: Choose    {resume_keys}: Resume",
+        panel.centerx,
+        panel.bottom - 18,
+        panel.width - 32,
     )
 
 
@@ -425,6 +516,7 @@ def draw_results_screen(
     selected_index,
     mouse_position=None,
     pressed_position=None,
+    key_bindings=None,
 ):
     """Draw the completed session summary and its next-step choices."""
     overlay = get_overlay_surface(screen.get_size())
@@ -515,14 +607,15 @@ def draw_results_screen(
         pressed_position,
     )
 
-    controls = small_font.render(
-        "UP / DOWN: Select    ENTER: Choose    ESC: Main Menu",
-        True,
-        settings.HUD_TEXT_COLOR,
-    )
-    screen.blit(
-        controls,
-        controls.get_rect(midbottom=(panel.centerx, panel.bottom - 12)),
+    pause_key = display_action_binding(Action.PAUSE, key_bindings)
+    exit_keys = "ESC" if pause_key == "ESC" else f"ESC / {pause_key}"
+    _draw_wrapped_controls(
+        screen,
+        small_font,
+        f"UP / DOWN: Select    ENTER: Choose    {exit_keys}: Main Menu",
+        panel.centerx,
+        panel.bottom - 12,
+        panel.width - 56,
     )
 
 
@@ -558,6 +651,8 @@ def draw_settings_menu(
         "Monster Volume",
         "Mute Audio",
         "Floating Particles",
+        "Controls",
+        "Mobile Controls",
         "Back",
     )
     values = (
@@ -567,6 +662,8 @@ def draw_settings_menu(
         f"{monster_volume:.0%}",
         "MUTED" if muted else "ON",
         "ON" if effects_enabled else "OFF",
+        "OPEN",
+        "OPEN",
         "",
     )
     rows = settings_button_rects()
@@ -638,6 +735,88 @@ def draw_settings_menu(
         )
         screen.blit(value_surface, value_surface_rect)
 
+
+def draw_controls_menu(
+    screen,
+    font,
+    small_font,
+    title_font,
+    selected_index,
+    key_bindings,
+    capturing_action=None,
+    mouse_position=None,
+    pressed_position=None,
+    message="",
+):
+    """Draw the keyboard binding list and default/back actions."""
+    overlay = get_overlay_surface(screen.get_size())
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(200, 20, 880, 680)
+    _draw_panel(screen, panel)
+    title = title_font.render("KEYBOARD CONTROLS", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 16)))
+
+    for index, (action, rect) in enumerate(
+        zip(CONTROL_ACTIONS, controls_action_rects())
+    ):
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            None,
+            mouse_position,
+            pressed_position,
+            index == selected_index,
+        )
+        label = small_font.render(
+            CONTROL_ACTION_LABELS[action],
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(label, label.get_rect(midleft=(rect.x + 14, rect.centery)))
+        key_text = (
+            "PRESS A KEY..."
+            if capturing_action == action
+            else " / ".join(
+                display_key_name(key) for key in key_bindings[action]
+            )
+        )
+        key_surface = small_font.render(
+            key_text,
+            True,
+            settings.CONDITION_COLORS["Unusable"]
+            if capturing_action == action
+            else settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(
+            key_surface,
+            key_surface.get_rect(midright=(rect.right - 14, rect.centery)),
+        )
+
+    button_labels = ("Restore Defaults", "Back")
+    for index, (label, rect) in enumerate(
+        zip(button_labels, controls_button_rects())
+    ):
+        button_index = len(CONTROL_ACTIONS) + index
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            label,
+            mouse_position,
+            pressed_position,
+            selected_index == button_index,
+        )
+
+    help_text = message or "Choose an action and press Enter. Escape cancels rebinding."
+    help_surface = small_font.render(help_text, True, settings.HUD_TEXT_COLOR)
+    screen.blit(
+        help_surface,
+        help_surface.get_rect(midbottom=(panel.centerx, panel.bottom - 12)),
+    )
+
     hint = small_font.render(
         "UP / DOWN: Select    LEFT / RIGHT: Adjust    ENTER: Choose    ESC: Back",
         True,
@@ -646,4 +825,133 @@ def draw_settings_menu(
     screen.blit(
         hint,
         hint.get_rect(midbottom=(panel.centerx, panel.bottom - 20)),
+    )
+
+
+def draw_mobile_controls_menu(
+    screen,
+    font,
+    small_font,
+    title_font,
+    selected_index,
+    control_settings,
+    mouse_position=None,
+    pressed_position=None,
+    message="",
+):
+    """Draw size, opacity, layout editing, and reset options."""
+    overlay = get_overlay_surface(screen.get_size())
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(200, 40, 880, 640)
+    _draw_panel(screen, panel)
+    title = title_font.render("MOBILE CONTROLS", True, settings.HUD_TEXT_COLOR)
+    screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 18)))
+
+    values = (
+        control_settings["joystick_size"].title(),
+        control_settings["button_size"].title(),
+        f'{control_settings["opacity"]}%',
+        "OPEN",
+        "RESTORE",
+        "",
+    )
+    for index, (label, value, rect) in enumerate(
+        zip(MOBILE_CONTROLS_OPTIONS, values, mobile_controls_option_rects())
+    ):
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            None,
+            mouse_position,
+            pressed_position,
+            index == selected_index,
+        )
+        label_surface = font.render(label, True, settings.HUD_TEXT_COLOR)
+        screen.blit(label_surface, label_surface.get_rect(midleft=(rect.x + 16, rect.centery)))
+        value_surface = small_font.render(value, True, settings.HUD_TEXT_COLOR)
+        screen.blit(
+            value_surface,
+            value_surface.get_rect(midright=(rect.right - 16, rect.centery)),
+        )
+
+    help_text = message or (
+        "Click or LEFT / RIGHT: Change    ENTER: Choose    ESC: Back"
+    )
+    help_surface = small_font.render(help_text, True, settings.HUD_TEXT_COLOR)
+    screen.blit(
+        help_surface,
+        help_surface.get_rect(midbottom=(panel.centerx, panel.bottom - 38)),
+    )
+    instruction = small_font.render(
+        "Sizes and opacity save immediately. Layout edits save when finished.",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        instruction,
+        instruction.get_rect(midbottom=(panel.centerx, panel.bottom - 14)),
+    )
+
+
+def draw_mobile_controls_layout_editor(
+    screen,
+    font,
+    small_font,
+    title_font,
+    mouse_position=None,
+    pressed_position=None,
+):
+    """Draw layout editor instructions and save/cancel buttons."""
+    overlay = get_overlay_surface(screen.get_size())
+    overlay.fill((35, 69, 76, 205))
+    screen.blit(overlay, (0, 0))
+
+    panel = pygame.Rect(200, 20, 880, 680)
+    _draw_panel(screen, panel)
+    title = title_font.render(
+        "EDIT MOBILE CONTROL LAYOUT",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(title, title.get_rect(midtop=(panel.centerx, panel.y + 16)))
+    instructions = (
+        "Drag the joystick and buttons. They stay within the screen "
+        "and cannot overlap."
+    )
+    instruction_surface = small_font.render(
+        instructions,
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        instruction_surface,
+        instruction_surface.get_rect(
+            center=(panel.centerx, panel.y + 86)
+        ),
+    )
+
+    for label, rect in zip(
+        ("Done", "Cancel"),
+        mobile_controls_layout_button_rects(),
+    ):
+        draw_button(
+            screen,
+            small_font,
+            rect,
+            label,
+            mouse_position,
+            pressed_position,
+            False,
+        )
+    hint = small_font.render(
+        "ENTER / DONE: Save    ESC / CANCEL: Discard",
+        True,
+        settings.HUD_TEXT_COLOR,
+    )
+    screen.blit(
+        hint,
+        hint.get_rect(midbottom=(panel.centerx, panel.bottom - 14)),
     )
