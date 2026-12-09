@@ -57,6 +57,15 @@ class FixedCameraTests(unittest.TestCase):
 
 
 class DayNightCycleTests(unittest.TestCase):
+    def test_directional_flashlight_masks_are_cached_per_facing(self):
+        cycle = DayNightCycle(start_hour=22)
+        down = cycle._light_mask(210, 370, "cone_down", 0.34)
+        right = cycle._light_mask(370, 210, "cone_right", 0.34)
+
+        self.assertIs(down, cycle._light_mask(210, 370, "cone_down", 0.34))
+        self.assertLess(down.get_at((105, 150)).a, down.get_at((8, 150)).a)
+        self.assertLess(right.get_at((150, 105)).a, right.get_at((150, 8)).a)
+
     def test_phase_boundaries_and_dawn_reward_signal(self):
         cycle = DayNightCycle(start_hour=5.99, day_duration_seconds=86400)
         self.assertEqual(cycle.phase, "night")

@@ -6,6 +6,7 @@ import random
 import pygame
 
 from game import settings
+from game.asset_loader import load_highlight_png, load_png
 from game.locations import HIDDEN_LOCATIONS_BY_ID
 
 
@@ -22,12 +23,67 @@ class OceanShoreline:
     SEGMENT_WIDTH = 16
     COLLISION_STEP = 32
     WET_SAND_DEPTH = 44
+    WATER_TILE_SIZE = (284, 288)
+    WATER_TILE_SOURCE_SIZE = (142, 144)
+    FOAM_TILE_SPACING = 220
 
     def __init__(self, world_bounds):
         self.bounds = world_bounds.copy()
         self.collision_rects = self._create_collision_rects()
         self.ripples = self._create_ripples()
         self.foam_offsets = self._create_foam_offsets()
+        self._water_tile_variants = self._load_water_tile_variants()
+        self._foam_sprite_variants = self._load_foam_sprite_variants()
+
+    def _load_water_tile_variants(self):
+        width, height = self.WATER_TILE_SIZE
+        tile = load_highlight_png(
+            "environment/water/open_water_tile.png",
+            (
+                max(1, round(width * settings.CAMERA_ZOOM_MAX)),
+                max(1, round(height * settings.CAMERA_ZOOM_MAX)),
+            ),
+            color_floor=(65, 150, 170),
+            opacity=110,
+        )
+        if tile is None:
+            return ()
+        return tuple(
+            pygame.transform.flip(tile, flip_x, flip_y)
+            for flip_x, flip_y in (
+                (False, False),
+                (True, False),
+                (False, True),
+                (True, True),
+            )
+        )
+
+    def _load_foam_sprite_variants(self):
+        source = load_highlight_png(
+            "environment/water/surf_tile.png",
+            self.WATER_TILE_SOURCE_SIZE,
+            color_floor=(130, 165, 175),
+            opacity=230,
+        )
+        if source is None:
+            return ()
+        band_specs = ((50, 38), (108, 36))
+        variants = []
+        for top, height in band_specs:
+            crop = source.subsurface(
+                pygame.Rect(0, top, source.get_width(), height)
+            ).copy()
+            scaled = pygame.transform.scale(
+                crop,
+                (
+                    max(1, round(crop.get_width() * settings.CAMERA_ZOOM_MAX)),
+                    max(1, round(crop.get_height() * settings.CAMERA_ZOOM_MAX)),
+                ),
+            )
+            variants.extend(
+                (scaled, pygame.transform.flip(scaled, True, False))
+            )
+        return tuple(variants)
 
     @staticmethod
     def coastline_y(x):
@@ -90,10 +146,10 @@ class OceanShoreline:
         randomizer = random.Random(49)
         return tuple(
             (
-                randomizer.randint(-3, 5),
-                randomizer.randint(-3, 3),
-                randomizer.randint(3, 8),
-                randomizer.randint(6, 14),
+                randomizer.randint(-5, 10),
+                randomizer.randint(-4, 4),
+                randomizer.randint(2, 9),
+                randomizer.randint(4, 12),
                 randomizer.choice(
                     ((226, 242, 231), (190, 224, 225), (236, 245, 231))
                 ),
@@ -127,8 +183,52 @@ class OceanShoreline:
             + self.SEGMENT_WIDTH,
         )
         self._draw_ocean_surface(screen, camera, elapsed)
+        self._draw_ocean_tiles(screen, camera, elapsed)
         self._draw_wet_sand(screen, camera, first_x, last_x, elapsed)
         self._draw_surf(screen, camera, first_x, last_x, elapsed)
+
+    def _draw_ocean_tiles(self, screen, camera, elapsed):
+        if not self._water_tile_variants:
+            return
+        tile_width, tile_height = self.WATER_TILE_SIZE
+        first_x = max(
+            self.bounds.left,
+            math.floor(camera.offset.x / tile_width) * tile_width
+            - tile_width,
+        )
+        last_x = min(
+            self.bounds.right,
+            math.ceil(camera.offset.x + camera.visible_world_width)
+            + tile_width,
+        )
+        first_y = max(
+            self.bounds.top,
+            math.floor(camera.offset.y / tile_height) * tile_height
+            - tile_height,
+        )
+        last_view_y = min(
+            self.bounds.bottom,
+            math.ceil(camera.offset.y + camera.visible_world_height)
+            + tile_height,
+        )
+        drift_x = round(math.sin(elapsed * 0.23) * 2)
+        drift_y = round(math.cos(elapsed * 0.19) * 1)
+        viewport = screen.get_rect()
+        for tile_x in range(first_x, last_x, tile_width):
+            coast_y = (
+                self.coastline_y(tile_x + tile_width / 2)
+                + settings.OCEAN_WAVE_RUNUP
+            )
+            tile_end_y = min(last_view_y, math.ceil(coast_y / tile_height) * tile_height)
+            for tile_y in range(first_y, tile_end_y, tile_height):
+                tile_rect = camera.apply(
+                    pygame.Rect(tile_x, tile_y, tile_width, tile_height)
+                ).move(drift_x, drift_y)
+                if not tile_rect.colliderect(viewport):
+                    continue
+                seed = tile_x * 73856093 ^ tile_y * 19349663
+                tile = self._water_tile_variants[seed % len(self._water_tile_variants)]
+                screen.blit(tile, tile_rect.topleft)
 
     def _draw_ocean(self, screen, camera):
         viewport = screen.get_rect()
@@ -285,13 +385,67 @@ class OceanShoreline:
                 )
             )
             if foam.colliderect(screen.get_rect()):
-                pygame.draw.ellipse(screen, color, foam)
+                foam_band = pygame.Rect(
+                    foam.x + round(foam.width * 0.15),
+                    foam.centery,
+                    max(1, round(foam.width * 0.7)),
+                    max(1, round(foam.height * 0.35)),
+                )
+                pygame.draw.rect(screen, color, foam_band)
+                if foam.width >= 5:
+                    fleck_x = foam.left if index % 2 else foam.right - 2
+                    fleck = pygame.Rect(
+                        fleck_x,
+                        foam.y + (1 if index % 3 else 0),
+                        max(1, foam.width // 3),
+                        max(1, foam.height // 3),
+                    )
+                    pygame.draw.rect(screen, (241, 248, 235), fleck)
             if index % 4 == 0 and surge > 0.45:
                 trailing = camera.apply(
                     pygame.Rect(round(x + 4), round(edge_y - 8), 5, 2)
                 )
                 if trailing.colliderect(screen.get_rect()):
                     pygame.draw.ellipse(screen, (205, 235, 227), trailing)
+
+        self._draw_foam_sprites(screen, camera, elapsed)
+
+    def _draw_foam_sprites(self, screen, camera, elapsed):
+        if not self._foam_sprite_variants:
+            return
+        first_x = (
+            math.floor(camera.offset.x / self.FOAM_TILE_SPACING)
+            * self.FOAM_TILE_SPACING
+            - self.FOAM_TILE_SPACING
+        )
+        last_x = min(
+            self.bounds.right,
+            math.ceil(camera.offset.x + camera.visible_world_width)
+            + self.FOAM_TILE_SPACING,
+        )
+        viewport = screen.get_rect()
+        for tile_x in range(first_x, last_x, self.FOAM_TILE_SPACING):
+            center_x = tile_x + self.WATER_TILE_SOURCE_SIZE[0] / 2
+            edge_y, _ = self._wave_edge(center_x, elapsed)
+            animation_phase = elapsed * 0.45 + tile_x * 0.008
+            frame_index = (int(elapsed * 0.45) + tile_x // self.FOAM_TILE_SPACING) & 1
+            sprite_index = frame_index * 2 + (tile_x // self.FOAM_TILE_SPACING & 1)
+            sprite = self._foam_sprite_variants[sprite_index]
+            world_height = round(
+                sprite.get_height() / camera.zoom
+            )
+            float_offset = round(math.sin(animation_phase) * 2)
+            top = round(edge_y - world_height * (0.72 if frame_index == 0 else 0.18) + float_offset)
+            foam_rect = camera.apply(
+                pygame.Rect(
+                    tile_x,
+                    top,
+                    self.WATER_TILE_SOURCE_SIZE[0],
+                    world_height,
+                )
+            )
+            if foam_rect.colliderect(viewport):
+                screen.blit(sprite, foam_rect.topleft)
 
     @staticmethod
     def _screen_points(camera, points):

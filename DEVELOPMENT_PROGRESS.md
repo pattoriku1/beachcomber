@@ -2,8 +2,8 @@
 
 This document tracks the implementation status of the complete master development prompt. It serves as a handoff guide for AI collaborators continuing the project.
 
-**Last Updated:** 2026-12-08  
-**Current Branch:** `main` (Phase 2 complete)  
+**Last Updated:** 2026-12-09
+**Current Branch:** `main`
 **Project Status:** Major overhaul in progress
 
 ---
@@ -28,8 +28,8 @@ This document tracks the implementation status of the complete master developmen
 | Phase | Name | Status | Progress |
 |-------|------|--------|----------|
 | 1 | Stabilization | ✅ COMPLETE | 100% |
-| 2 | Starting Gameplay | 🚧 IN PROGRESS | ~60% |
-| 3 | Equipment & Economy | 🚧 IN PROGRESS | ~20% |
+| 2 | Starting Gameplay | 🚧 IN PROGRESS | ~70% |
+| 3 | Equipment & Economy | 🚧 IN PROGRESS | ~35% |
 | 4 | World Construction | ⏳ PENDING | 0% |
 | 5 | Graphics Overhaul | 🚧 IN PROGRESS | ~30% |
 | 6 | Dynamic Lighting | 🚧 IN PROGRESS | ~40% |
@@ -70,6 +70,26 @@ This document tracks the implementation status of the complete master developmen
 
 # When all items in a phase are ✅:
 ## PHASE 3: EQUIPMENT AND ECONOMY 🚧
+
+### Starter Equipment Handoff ✅
+- **Status:** COMPLETE
+- **Scope:** New Game starts without the detector and shovel; the opening note points to a persistent cottage pickup, while legacy saves retain access to equipment.
+- **Validation:** `python -m unittest tests.test_new_game tests.test_watch tests.test_application_smoke` - 13 tests passed; full suite - 156 tests passed.
+- **Files:** `game/app.py`, `game/upgrades.py`, `tests/test_new_game.py`
+- **Limitations:** The manual desktop New Game flow was not played through in this pass.
+
+### Physical Starter Kit Pickup ✅
+- **Status:** COMPLETE
+- **Scope:** Place the detector and shovel in the cottage and grant ownership only after interaction; keep an uncollected kit available across reloads.
+- **Files:** `game/house.py`, `game/app.py`, `game/upgrades.py`, `tests/test_house.py`, `tests/test_new_game.py`
+- **Validation:** House tests: 19 passed; full suite: 158 passed; `git diff --check`: passed.
+- **Limitations:** The app loop is covered headlessly; no manual desktop playthrough was performed.
+
+### Shovel Durability and Repair ✅
+- **Status:** COMPLETE (first equipment type)
+- **Scope:** Spend one shovel use per successful excavation, persist condition, prevent use when broken, show low-condition feedback, and add repair service to the upgrade shop.
+- **Validation:** Focused equipment/shop/input/smoke tests: 27 passed; full suite: 163 passed; `git diff --check`: passed.
+- **Follow-up:** Detector durability and the fifth shovel tier remain pending.
     ↓
 ## PHASE 3: EQUIPMENT AND ECONOMY ✅
 ```
@@ -251,8 +271,8 @@ This document tracks the implementation status of the complete master developmen
   - Cave Easter egg: strange distorted signals near sealed cave
   - Works with Tideglass Lens for advanced detection
 
-### Shovel ⏳
-- **Status:** PENDING (Critical Equipment)
+### Shovel 🚧
+- **Status:** IN PROGRESS (Critical Equipment)
 - **Requirements:**
   - Craftable at workbench (planks + 3 metal scraps)
   - Five upgrade tiers with exact progression:
@@ -265,19 +285,19 @@ This document tracks the implementation status of the complete master developmen
   - Character turns toward target, strikes ground, retrieves item
   - Visibly held in hand with proper alignment
   - Ground difficulty variations (soft/wet/compacted/rocky sand)
-  - Durability: 1 use per completed excavation
+  - ✅ Durability: one use per successful excavation, persisted across saves
+  - ✅ Empty shovel is unusable; HUD warns at or below 20% condition
+  - ✅ Repair at UPGRADE booth, priced by tier and missing uses
 
-### Equipment Durability System ⏳
-- **Status:** PENDING
+### Equipment Durability System 🚧
+- **Status:** IN PROGRESS (Shovel complete; detector pending)
 - **Requirements:**
-  - Visible condition indicators in hotbar
-  - Warning at 20% durability
-  - Equipment becomes unusable at 0% (not deleted)
-  - Repair available at workbench or UPGRADE booth
-  - Repair costs based on tier and missing durability
-  - Repairs restore to full condition
-  - Repairs cheaper than buying new
-  - Equipment upgrades persist after repairs
+  - ✅ Visible shovel condition in gameplay HUD and UPGRADE booth
+  - ✅ Low-condition warning at 20%; unusable at 0% without deleting the tool
+  - ✅ Repair at UPGRADE booth; cost scales with tier and missing uses
+  - ✅ Repairs restore full condition and are cheaper than the next shovel upgrade
+  - ✅ Shovel upgrades and condition persist in existing save format
+  - ⏳ Add detector scan actions, durability, and repairs
 
 ### Shop System 🚧
 - **Status:** IN PROGRESS
@@ -1162,6 +1182,95 @@ The game rewards patience, observation, preparation, exploration, crafting, disc
 ---
 
 ## COMPLETED WORK LOG
+
+### 2026-12-09 - Codex (GPT-6) - Phase 3: Shovel Durability and Repair
+
+**Status Change:** Shovel durability and repair IN PROGRESS → COMPLETE; overall equipment durability remains IN PROGRESS.
+
+**Files Changed:**
+- `game/upgrades.py`
+- `game/app.py`
+- `game/hud.py`
+- `tests/test_equipment.py`
+- `DEVELOPMENT_PROGRESS.md`
+- `AI_CONTEXT.md`
+
+**Implemented:**
+- Persisted shovel uses by upgrade tier: 25, 35, 45, or 60 uses.
+- A successful excavation spends one use. At zero uses the shovel remains owned but cannot dig.
+- Added a low-condition warning at 20% and condition displays in the gameplay HUD and upgrade shop.
+- Added a tier and missing-condition based repair service, available by button or R key while the market is open.
+- Tool upgrades increase maximum shovel uses and restore it; older saves default to full durability at their saved tier.
+
+**Validation:**
+- `python -m unittest tests.test_equipment tests.test_marketplace tests.test_controls tests.test_application_smoke` - 27 tests passed.
+- `python -m unittest discover -s tests` - 163 tests passed.
+- `git diff --check` - passed.
+
+**Known Issues/Limitations:**
+- Detector durability is not implemented because its current passive scan has no discrete completed-scan action. Shovel upgrade catalog still has four tiers; the fifth planned tier remains future work.
+- No manual desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Add an explicit detector scan action, then implement detector durability and repairs. Continue with the fifth shovel upgrade tier.
+
+### 2026-12-09 - Codex (GPT-6) - Phase 2/3: Physical Starter Kit Pickup
+
+**Status Change:** Physical starter kit IN PROGRESS → COMPLETE
+
+**Files Changed:**
+- `game/house.py`
+- `game/app.py`
+- `game/upgrades.py`
+- `tests/test_house.py`
+- `tests/test_new_game.py`
+- `DEVELOPMENT_PROGRESS.md`
+- `AI_CONTEXT.md`
+
+**Implemented:**
+- Drew the detector and shovel kit beside the cottage chart table and added a nearby interaction hint.
+- The player collects both tools with the configured Interact action. Ownership stays locked until collection.
+- Saved kit availability so an uncollected New Game kit remains available after reload; legacy saves continue to own both tools.
+
+**Validation:**
+- `python -m unittest tests.test_house` - 19 tests passed.
+- `python -m unittest discover -s tests` - 158 tests passed.
+- `git diff --check` - passed.
+- No manual desktop playthrough was performed.
+
+**Known Issues/Limitations:**
+- Kit artwork is drawn procedurally. Equipment durability and repair are still pending.
+
+**Next Suggested Work:**
+- Implement the equipment durability and repair loop.
+
+### 2026-12-09 - Codex (GPT-6) - Phase 2/3: Starter Equipment Handoff
+
+**Status Change:** Starter equipment handoff IN PROGRESS → COMPLETE
+
+**Files Changed:**
+- `game/app.py`
+- `game/upgrades.py`
+- `tests/test_new_game.py`
+- `DEVELOPMENT_PROGRESS.md`
+- `AI_CONTEXT.md`
+
+**Implemented:**
+- New Game resets detector and shovel ownership to locked, then grants and saves both tools when the opening note finishes.
+- Detector use and digging are gated on ownership during the handoff.
+- Older upgrade saves without ownership fields retain both tools, preserving existing runs.
+
+**Validation:**
+- `python -m unittest tests.test_new_game tests.test_watch tests.test_application_smoke` - 13 tests passed.
+- `python -m unittest discover -s tests` - 156 tests passed.
+- `git diff --check` - passed after removing trailing whitespace from the updated date line.
+- Manual desktop playthrough was not performed.
+
+**Known Issues/Limitations:**
+- The kit is a simple in-world procedural drawing. Equipment durability and repair remain unimplemented; no manual desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Implement the planned equipment durability and repair loop.
 
 ### 2026-12-08 - Kiro (Claude Sonnet 4.5) - Initial Progress Tracker Creation
 

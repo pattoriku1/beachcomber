@@ -134,6 +134,11 @@ def shop_upgrade_rects():
 
 def shop_buy_button_rect():
     panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return pygame.Rect(panel.right - 430, panel.y + 58, 190, 48)
+
+
+def shop_repair_button_rect():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
     return pygame.Rect(panel.right - 220, panel.y + 58, 190, 48)
 
 
@@ -411,6 +416,9 @@ def draw_game_hud(
     nearby_house=False,
     weather="clear",
     key_bindings=None,
+    shovel_durability=None,
+    shovel_max_durability=None,
+    shovel_owned=True,
 ):
     """Draw survival progress, score, and nearby interaction feedback."""
 
@@ -453,7 +461,7 @@ def draw_game_hud(
     if compass_bearing is not None:
         _draw_compass_indicator(screen, font, compass_bearing)
 
-    stats_height = 234 if nearby_bonfire is not None else 204
+    stats_height = 264 if nearby_bonfire is not None else 234
     stats_panel = pygame.Rect(settings.WINDOW_WIDTH - 286, 188, 270, stats_height)
     _draw_panel(screen, stats_panel)
 
@@ -496,6 +504,32 @@ def draw_game_hud(
     )
     screen.blit(wood_text, (stats_panel.x + 44, stats_panel.y + 162))
 
+    shovel_y = stats_panel.y + 192
+    if shovel_owned and shovel_durability is not None:
+        shovel_label = (
+            f"Shovel: {shovel_durability}/{shovel_max_durability}"
+        )
+        if shovel_durability == 0:
+            shovel_color = settings.CONDITION_COLORS["Broken"]
+        elif (
+            shovel_max_durability
+            and shovel_durability / shovel_max_durability <= 0.2
+        ):
+            shovel_color = settings.CONDITION_COLORS["Unusable"]
+        else:
+            shovel_color = settings.HUD_TEXT_COLOR
+    else:
+        shovel_label = "Shovel: Not collected"
+        shovel_color = settings.HUD_TEXT_COLOR
+    draw_item_icon(
+        screen,
+        "shovel",
+        (stats_panel.x + 27, shovel_y + 10),
+        size=22,
+    )
+    shovel_text = font.render(shovel_label, True, shovel_color)
+    screen.blit(shovel_text, (stats_panel.x + 44, shovel_y))
+
     if nearby_bonfire is not None:
         fire_label = (
             "Bonfire: LOW"
@@ -510,7 +544,7 @@ def draw_game_hud(
             else settings.HUD_TEXT_COLOR
         )
         fire_text = font.render(fire_label, True, fire_color)
-        screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 192))
+        screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 222))
 
     hint_text = "  |  ".join(
         (
@@ -552,7 +586,7 @@ def draw_game_hud(
     prompt_text = None
     interact_key = display_action_binding(Action.INTERACT, key_bindings)
     if nearby_house:
-        prompt_text = f"{interact_key}: Enter your beach cottage"
+        prompt_text = "Walk through the doorway to enter your beach cottage"
     elif nearby_historical_record is not None:
         prompt_text = f"{interact_key}: Read {nearby_historical_record.title}"
     elif nearby_story_npc is not None:
@@ -1604,6 +1638,22 @@ def draw_shop(
         mouse_position,
         pressed_position,
     )
+    repair_cost = progression.shovel_repair_cost
+    repair_label = (
+        f"REPAIR {repair_cost}c"
+        if progression.owns_equipment("shovel") and repair_cost > 0
+        else "SHOVEL OK"
+        if progression.owns_equipment("shovel")
+        else "NO SHOVEL"
+    )
+    draw_button(
+        screen,
+        small_font,
+        shop_repair_button_rect(),
+        repair_label,
+        mouse_position,
+        pressed_position,
+    )
 
     if message:
         shop_status = small_font.render(
@@ -1641,7 +1691,14 @@ def draw_shop(
 
         current_text = small_font.render(
             f"Current Level {current.level}: "
-            f"{upgrade.effect} {_format_upgrade_value(upgrade, current.value)}",
+            f"{upgrade.effect} {_format_upgrade_value(upgrade, current.value)}"
+            + (
+                f"  |  Uses: {progression.shovel_durability}/"
+                f"{progression.max_shovel_durability}"
+                if key == "shovel"
+                and progression.owns_equipment("shovel")
+                else ""
+            ),
             True,
             settings.HUD_TEXT_COLOR,
         )
@@ -1677,7 +1734,7 @@ def draw_shop(
             screen.blit(benefit_text, (row.x + 64, row.y + 84))
 
     controls = small_font.render(
-        "Click an upgrade, then BUY  |  SPACE: Buy  |  ESC: Leave shop",
+        "Click an upgrade, then BUY  |  SPACE: Buy  |  R: Repair shovel  |  ESC: Leave shop",
         True,
         settings.HUD_TEXT_COLOR,
     )

@@ -1,5 +1,6 @@
 """Reset and restart coverage for the confirmed New Game flow."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -157,7 +158,10 @@ class NewGameTests(unittest.TestCase):
             preferences_before = paths["settings"].read_bytes()
             events = {
                 0: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)],
-                1: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
+                1: [
+                    pygame.event.Event(pygame.KEYUP, key=pygame.K_DOWN),
+                    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
+                ],
                 2: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
                 3: [pygame.event.Event(pygame.QUIT)],
             }
@@ -176,6 +180,8 @@ class NewGameTests(unittest.TestCase):
             self.assertEqual(progression.levels, {
                 key: 1 for key in UPGRADE_CATALOG
             })
+            self.assertFalse(progression.owns_equipment("detector"))
+            self.assertFalse(progression.owns_equipment("shovel"))
             self.assertEqual(progression.carried_treasures, [])
             self.assertEqual(wardrobe.owned, set(STARTER_COSMETIC_IDS))
             self.assertEqual(wardrobe.equipped, DEFAULT_EQUIPPED)
@@ -202,6 +208,68 @@ class NewGameTests(unittest.TestCase):
             self.assertEqual(UpgradeManager(paths["upgrades"]).coins, 0)
             self.assertEqual(StoryJournal(paths["story"]).found_artifacts, {})
             self.assertEqual(HouseProgress(paths["house"]).sleep_count, 0)
+
+    def test_collecting_starter_kit_grants_and_saves_both_tools(self):
+        with tempfile.TemporaryDirectory() as folder:
+            save_root = Path(folder)
+            events = {
+                0: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)],
+                1: [
+                    pygame.event.Event(pygame.KEYUP, key=pygame.K_DOWN),
+                    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
+                ],
+                2: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
+            }
+            for page_input in range(8):
+                keydown_frame = 3 + page_input * 2
+                events[keydown_frame] = [
+                    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
+                ]
+                events[keydown_frame + 1] = [
+                    pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN)
+                ]
+            events[19] = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+            events[20] = [pygame.event.Event(pygame.QUIT)]
+
+            self.run_app_with_events(save_root, events)
+
+            progression = UpgradeManager(
+                self.save_paths(save_root)["upgrades"]
+            )
+            self.assertTrue(progression.owns_equipment("detector"))
+            self.assertTrue(progression.owns_equipment("shovel"))
+            self.assertFalse(progression.starter_kit_available)
+
+    def test_uncollected_starter_kit_survives_reload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            save_path = Path(folder) / "upgrades.json"
+            progression = UpgradeManager(save_path)
+            progression.reset()
+
+            loaded = UpgradeManager(save_path)
+
+            self.assertTrue(loaded.starter_kit_available)
+            self.assertFalse(loaded.owns_equipment("detector"))
+            self.assertFalse(loaded.owns_equipment("shovel"))
+            self.assertTrue(loaded.collect_starter_kit())
+            reloaded = UpgradeManager(save_path)
+            self.assertFalse(reloaded.starter_kit_available)
+            self.assertTrue(reloaded.owns_equipment("detector"))
+            self.assertTrue(reloaded.owns_equipment("shovel"))
+
+    def test_legacy_upgrade_save_keeps_equipment_access(self):
+        with tempfile.TemporaryDirectory() as folder:
+            save_path = Path(folder) / "upgrades.json"
+            progression = UpgradeManager(save_path)
+            progression.save()
+            save_data = json.loads(save_path.read_text(encoding="utf-8"))
+            save_data.pop("equipment")
+            save_path.write_text(json.dumps(save_data), encoding="utf-8")
+
+            loaded = UpgradeManager(save_path)
+
+            self.assertTrue(loaded.owns_equipment("detector"))
+            self.assertTrue(loaded.owns_equipment("shovel"))
 
     def test_cancel_preserves_all_existing_save_files(self):
         with tempfile.TemporaryDirectory() as folder:

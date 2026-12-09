@@ -206,6 +206,48 @@ class DayNightCycle:
                     center,
                     radius,
                 )
+        elif shape.startswith("cone_"):
+            orientation = shape.removeprefix("cone_")
+            longitudinal_length = height if orientation in ("up", "down") else width
+            lateral_width = width if orientation in ("up", "down") else height
+            center_lateral = lateral_width // 2
+            lateral_layers = 18
+            for step in range(longitudinal_length):
+                progress = step / max(1, longitudinal_length - 1)
+                width_progress = math.sqrt(progress)
+                half_width = max(
+                    1,
+                    round((lateral_width - 1) * 0.48 * width_progress),
+                )
+                distance_alpha = center_factor + (1 - center_factor) * self._smoothstep(
+                    progress * 1.12
+                )
+                alpha = round(255 * distance_alpha)
+                if orientation == "down":
+                    axis_position = step
+                elif orientation == "up":
+                    axis_position = longitudinal_length - step - 1
+                elif orientation == "right":
+                    axis_position = step
+                else:
+                    axis_position = longitudinal_length - step - 1
+
+                for layer in range(lateral_layers, -1, -1):
+                    side_ratio = layer / lateral_layers
+                    feather = self._smoothstep(
+                        max(0.0, min(1.0, (side_ratio - 0.55) / 0.45))
+                    )
+                    layer_alpha = round(
+                        255 * (distance_alpha + (1 - distance_alpha) * feather)
+                    )
+                    extent = round(half_width * side_ratio)
+                    if orientation in ("up", "down"):
+                        start = (center_lateral - extent, axis_position)
+                        end = (center_lateral + extent, axis_position)
+                    else:
+                        start = (axis_position, center_lateral - extent)
+                        end = (axis_position, center_lateral + extent)
+                    pygame.draw.line(mask, (255, 255, 255, layer_alpha), start, end)
         else:
             for step in range(steps, -1, -1):
                 ratio = step / steps
@@ -256,16 +298,38 @@ class DayNightCycle:
             (13, 38, 48),
             (13, 37, 31),
         )
-        for top, bottom, color in zip(
-            boundaries,
-            boundaries[1:],
-            colors,
-        ):
+        step = 24
+        fade = 96
+        start = max(boundaries[0], math.floor(camera.offset.y / step) * step)
+        end = min(
+            boundaries[-1],
+            math.ceil((camera.offset.y + camera.visible_world_height) / step) * step,
+        )
+        for world_y in range(start, end, step):
+            center_y = world_y + step / 2
+            band = next(
+                index
+                for index, edge in enumerate(boundaries[1:])
+                if center_y < edge
+            )
+            color = colors[band]
+            for edge_index, edge in enumerate(boundaries[1:-1], start=1):
+                distance = center_y - edge
+                if abs(distance) >= fade:
+                    continue
+                amount = self._smoothstep((distance + fade) / (fade * 2))
+                left = colors[edge_index - 1]
+                right = colors[edge_index]
+                color = tuple(
+                    round(a + (b - a) * amount)
+                    for a, b in zip(left, right)
+                )
+                break
             self._draw_world_band(
                 self._lighting_surface,
                 camera,
-                top,
-                bottom,
+                world_y,
+                world_y + step,
                 color,
                 alpha,
             )
@@ -302,12 +366,12 @@ class DayNightCycle:
 
         screen_rect = camera.apply(player_rect)
         origin = (screen_rect.centerx, screen_rect.centery)
-        radius = max(1, round(205 * camera.zoom))
+        radius = max(1, round(145 * camera.zoom))
         circle_mask = self._light_mask(
             radius * 2 + 1,
             radius * 2 + 1,
             "circle",
-            0.18,
+            0.22,
         )
         self._lighting_surface.blit(
             circle_mask,
@@ -322,21 +386,20 @@ class DayNightCycle:
             "right": (1, 0),
         }
         direction_x, direction_y = direction_vectors.get(direction, (0, 1))
-        forward_distance = round(195 * camera.zoom)
+        beam_length = max(1, round(370 * camera.zoom))
+        beam_width = max(1, round(210 * camera.zoom))
+        forward_distance = round(beam_length / 2)
         beam_center = (
             origin[0] + direction_x * forward_distance,
             origin[1] + direction_y * forward_distance,
         )
-        beam_length = max(1, round(470 * camera.zoom))
-        beam_width = max(1, round(280 * camera.zoom))
-        if direction_x:
-            beam_size = (beam_length, beam_width)
-        else:
-            beam_size = (beam_width, beam_length)
+        horizontal = bool(direction_x)
+        beam_size = (beam_length, beam_width) if horizontal else (beam_width, beam_length)
+        orientation = direction if direction in ("up", "down", "left", "right") else "down"
         beam_mask = self._light_mask(
             *beam_size,
-            "ellipse",
-            0.48,
+            f"cone_{orientation}",
+            0.34,
         )
         self._lighting_surface.blit(
             beam_mask,

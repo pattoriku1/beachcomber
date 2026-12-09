@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import pygame
 
 from game import settings
+from game.asset_loader import load_feathered_tile, load_png
 from game.grass_field import GrassField
 from game.house import PlayerHouse
 from game.locations import (
@@ -17,7 +18,7 @@ from game.locations import (
 from game.narrative import HISTORICAL_RECORDS, HISTORICAL_RECORDS_BY_ID
 from game.river import Riverbank
 from game.shoreline import OceanShoreline
-from game.ui import get_game_font
+from game.ui import get_game_font, get_scratch_surface
 
 
 COMPASS_POINT_OF_INTEREST_RANGE = 520
@@ -68,6 +69,38 @@ class BeachWorld:
         "sign": (52, 56, (21, 35, 10, 12)),
         "flowerbed": (54, 28, (0, 0, 0, 0)),
     }
+    ATLAS_SPRITES = {
+        "palm": (
+            "environment/trees/tree_palm.png",
+        ),
+        "rock": (
+            "environment/rocks/rock_cluster_small.png",
+            "environment/rocks/rock_cluster_medium.png",
+            "environment/rocks/rock_moss_boulder.png",
+        ),
+        "chair": ("environment/beach/beach_chair.png",),
+        "driftwood": ("environment/beach/driftwood_log.png",),
+        "plant": (
+            "environment/plants/leafy_plant_tall.png",
+            "environment/grass/fern_clump.png",
+        ),
+        "fence": (
+            "environment/structures/fence_panel.png",
+            "environment/structures/fence_panel_low.png",
+        ),
+        "sign": ("environment/structures/signpost.png",),
+    }
+    TERRAIN_TILE_SIZE = (142, 144)
+    TERRAIN_TILE_STRIDE = (124, 126)
+    SAND_TERRAIN_TILE_PATHS = (
+        "environment/terrain/sand_tile.png",
+        "environment/terrain/sand_stones_tile.png",
+    )
+    SAND_TERRAIN_TILE_OPACITIES = (22, 30)
+    SPATIAL_CELL_SIZE = 256
+    DYNAMIC_FALLBACK_KINDS = frozenset(
+        ("palm", "plant", "field_tree", "bush", "flower", "sealed_door")
+    )
 
     def __init__(self, starting_player_rect):
         self.bounds = pygame.Rect(
@@ -94,6 +127,30 @@ class BeachWorld:
         self._lantern_glow = self._create_lantern_glow()
         self.shoreline = OceanShoreline(self.bounds)
         self.river = Riverbank(self.bounds)
+        self._sand_terrain_tiles = self._load_terrain_tiles(
+            self.SAND_TERRAIN_TILE_PATHS
+        )
+        pier_sprite = load_png(
+            "environment/structures/bridge_straight.png",
+            (168, 119),
+        )
+        self._pier_sprite = pier_sprite
+        self._pier_render_sprite = (
+            pygame.transform.scale(
+                self._pier_sprite,
+                (
+                    max(1, round(168 * settings.CAMERA_ZOOM_MAX)),
+                    max(1, round(119 * settings.CAMERA_ZOOM_MAX)),
+                ),
+            )
+            if self._pier_sprite is not None
+            else None
+        )
+        self._rowboat_sprite = load_png(
+            "environment/structures/rowboat.png",
+            (78, 39),
+        )
+        self._rowboat_render_cache = {}
         self.player_house = PlayerHouse()
         self.hidden_locations = HIDDEN_LOCATIONS_BY_ID
         location_areas = tuple(
@@ -113,6 +170,16 @@ class BeachWorld:
         self._sealed_door_opened = False
         self.objects = self._create_objects(starting_player_rect)
         self.objects.extend(self.grass_field.objects)
+        self._procedural_sprite_cache = {}
+        self._visible_drawables_key = None
+        self._visible_drawables_cache = ()
+        self._static_drawable_entries = self._make_static_drawables()
+        self._render_grid = self._build_spatial_grid(
+            tuple(
+                (entry[2].rect, index)
+                for index, entry in enumerate(self._static_drawable_entries)
+            )
+        )
         self._environment_solid_rects = tuple(
             item.solid_rect
             for item in self.objects
@@ -163,6 +230,118 @@ class BeachWorld:
                     (x + 36, y + 24, -direction),
                 )
             )
+
+    @classmethod
+    def _load_terrain_tiles(cls, paths):
+        width, height = cls.TERRAIN_TILE_SIZE
+        target_size = (
+            max(1, round(width * settings.CAMERA_ZOOM_MAX)),
+            max(1, round(height * settings.CAMERA_ZOOM_MAX)),
+        )
+        variants = []
+        opacities = (
+            cls.SAND_TERRAIN_TILE_OPACITIES
+            if paths == cls.SAND_TERRAIN_TILE_PATHS
+            else (170,) * len(paths)
+        )
+        for path, opacity in zip(paths, opacities):
+            sprite = load_feathered_tile(
+                path,
+                target_size,
+                opacity=opacity,
+                feather=32,
+                inset=8,
+            )
+            if sprite is None:
+                continue
+            variants.extend(
+                pygame.transform.flip(sprite, flip_x, flip_y)
+                for flip_x, flip_y in (
+                    (False, False),
+                    (True, False),
+                    (False, True),
+                    (True, True),
+                )
+            )
+        return tuple(variants)
+
+    def _draw_sand_terrain(self, screen, camera):
+        if not self._sand_terrain_tiles:
+            return
+        tile_width, tile_height = self.TERRAIN_TILE_SIZE
+        stride_x, stride_y = self.TERRAIN_TILE_STRIDE
+        first_x = max(
+            self.bounds.left,
+            math.floor(camera.offset.x / stride_x) * stride_x,
+        )
+        last_x = min(
+            self.bounds.right,
+            math.ceil(camera.offset.x + camera.visible_world_width)
+            + tile_width,
+        )
+        first_view_y = max(
+            self.bounds.top,
+            math.floor(camera.offset.y / tile_height) * tile_height
+            - tile_height,
+        )
+        last_view_y = min(
+            self.bounds.bottom,
+            math.ceil(camera.offset.y + camera.visible_world_height)
+            + tile_height,
+        )
+        for tile_x in range(first_x, last_x, stride_x):
+            coast_y = self.shoreline.coastline_y(tile_x + tile_width / 2)
+            first_y = max(
+                self.bounds.top,
+                math.floor(coast_y / stride_y) * stride_y,
+                first_view_y,
+            )
+            last_y = min(
+                settings.BEACH_ZONE_BOTTOM,
+                last_view_y,
+            )
+            for tile_y in range(first_y, last_y, stride_y):
+                cell = tile_x // stride_x + tile_y // stride_y * 31
+                seed = cell * 13 ^ tile_x * 17 ^ tile_y * 29
+                texture_roll = seed % 9
+                use_stone_tile = ((seed >> 4) % 7) == 0
+                if texture_roll > (1 if use_stone_tile else 2):
+                    continue
+                flip_variant = (seed >> 2) & 3
+                variant_index = (
+                    flip_variant + (4 if use_stone_tile else 0)
+                    if len(self._sand_terrain_tiles) >= 8
+                    else flip_variant % len(self._sand_terrain_tiles)
+                )
+                tile = self._sand_terrain_tiles[variant_index]
+                jitter_x = ((seed >> 7) & 31) - 16
+                jitter_y = ((seed >> 12) & 31) - 16
+                draw_x = min(
+                    self.bounds.right - 1,
+                    max(self.bounds.left, tile_x + jitter_x),
+                )
+                draw_y = min(
+                    self.bounds.bottom - 1,
+                    max(self.bounds.top, tile_y + jitter_y),
+                )
+                tile_rect = camera.apply(
+                    pygame.Rect(draw_x, draw_y, tile_width, tile_height)
+                )
+                if not tile_rect.colliderect(screen.get_rect()):
+                    continue
+                source_width = min(
+                    tile.get_width(),
+                    round((self.bounds.right - draw_x) * camera.zoom),
+                )
+                source_height = min(
+                    tile.get_height(),
+                    round((self.bounds.bottom - draw_y) * camera.zoom),
+                )
+                screen.blit(
+                    tile,
+                    tile_rect.topleft,
+                    pygame.Rect(0, 0, source_width, source_height),
+                )
 
     @property
     def solid_rects(self):
@@ -224,6 +403,12 @@ class BeachWorld:
             + self.river.collision_rects
             + location_solids
         )
+        self._collision_grid = self._build_spatial_grid(
+            tuple(
+                (rect, index)
+                for index, rect in enumerate(self._solid_rects)
+            )
+        )
         self._treasure_obstacles = (
             self._solid_rects
             + (self.player_house.EXTERIOR_RECT.inflate(18, 18),)
@@ -239,6 +424,93 @@ class BeachWorld:
             )
             + tuple(location.rect for location in self.market_locations)
         )
+
+    @classmethod
+    def _build_spatial_grid(cls, entries):
+        """Index ``(rect, payload)`` entries by world-space grid cells."""
+        grid = {}
+        cell_size = cls.SPATIAL_CELL_SIZE
+        for rect, payload in entries:
+            if rect.width <= 0 or rect.height <= 0:
+                continue
+            left = rect.left // cell_size
+            right = (rect.right - 1) // cell_size
+            top = rect.top // cell_size
+            bottom = (rect.bottom - 1) // cell_size
+            for cell_y in range(top, bottom + 1):
+                for cell_x in range(left, right + 1):
+                    grid.setdefault((cell_x, cell_y), []).append(payload)
+        return {cell: tuple(payloads) for cell, payloads in grid.items()}
+
+    @classmethod
+    def _grid_payloads(cls, grid, rect):
+        """Return unique payloads for cells touched by a world-space rect."""
+        if rect.width <= 0 or rect.height <= 0:
+            return ()
+        cell_size = cls.SPATIAL_CELL_SIZE
+        left = rect.left // cell_size
+        right = (rect.right - 1) // cell_size
+        top = rect.top // cell_size
+        bottom = (rect.bottom - 1) // cell_size
+        found = set()
+        for cell_y in range(top, bottom + 1):
+            for cell_x in range(left, right + 1):
+                found.update(grid.get((cell_x, cell_y), ()))
+        return tuple(sorted(found))
+
+    def collision_candidates(self, search_rect):
+        """Return nearby solids while preserving the original collision order."""
+        return tuple(
+            self._solid_rects[index]
+            for index in self._grid_payloads(self._collision_grid, search_rect)
+            if self._solid_rects[index].colliderect(search_rect)
+        )
+
+    def _make_static_drawables(self):
+        drawables = []
+        for item in self.objects:
+            if item.kind in self.MARKET_STALLS:
+                drawables.extend(
+                    (
+                        (item.rect.y + 91, 0, item, "back"),
+                        (item.rect.y + 126, 0, item, "counter"),
+                        (item.rect.bottom, 0, item, "base"),
+                    )
+                )
+            else:
+                drawables.append((item.rect.bottom, 0, item, None))
+        return tuple(drawables)
+
+    def _visible_static_drawables(self, screen, camera):
+        key = (
+            camera.offset.x,
+            camera.offset.y,
+            camera.zoom,
+            screen.get_size(),
+        )
+        if key == self._visible_drawables_key:
+            return self._visible_drawables_cache
+
+        margin = 20 / camera.zoom
+        world_view = pygame.Rect(
+            math.floor(camera.offset.x - margin),
+            math.floor(camera.offset.y - margin),
+            math.ceil(screen.get_width() / camera.zoom + margin * 2),
+            math.ceil(screen.get_height() / camera.zoom + margin * 2),
+        )
+        indices = self._grid_payloads(self._render_grid, world_view)
+        viewport = screen.get_rect()
+        visible = []
+        for index in indices:
+            entry = self._static_drawable_entries[index]
+            depth, kind, item, layer = entry
+            screen_rect = camera.apply(item.rect)
+            if screen_rect.inflate(20, 20).colliderect(viewport):
+                visible.append((depth, kind, item, layer, screen_rect))
+        visible.sort(key=lambda entry: entry[0])
+        self._visible_drawables_key = key
+        self._visible_drawables_cache = tuple(visible)
+        return self._visible_drawables_cache
 
     def location_discovery_rect(self, location_id):
         return pygame.Rect(
@@ -576,7 +848,8 @@ class BeachWorld:
 
     def draw_ground(self, screen, camera, elapsed):
         screen.fill(settings.SAND_COLOR)
-        self.grass_field.draw_ground(screen, camera)
+        self.grass_field.draw_ground(screen, camera, elapsed)
+        self._draw_sand_terrain(screen, camera)
 
         for x, y, radius in self.sand_marks:
             mark = camera.apply(pygame.Rect(x, y, radius * 2, radius))
@@ -586,19 +859,19 @@ class BeachWorld:
                     if (x + y) % 4
                     else settings.SAND_HIGHLIGHT_COLOR
                 )
-                pygame.draw.ellipse(screen, color, mark)
-                if radius >= 3:
-                    highlight = pygame.Rect(
-                        mark.x + 1,
-                        mark.y,
-                        max(1, mark.width // 2),
-                        1,
-                    )
-                    pygame.draw.line(
+                pygame.draw.rect(screen, color, mark)
+                if mark.width >= 4 and mark.height >= 2:
+                    pygame.draw.rect(
                         screen,
                         settings.SAND_HIGHLIGHT_COLOR,
-                        highlight.topleft,
-                        highlight.topright,
+                        (mark.x + 1, mark.y, max(1, mark.width // 3), 1),
+                    )
+                    pygame.draw.rect(
+                        screen,
+                        (settings.SAND_GRAIN_COLOR[0] - 5,
+                         settings.SAND_GRAIN_COLOR[1] - 6,
+                         settings.SAND_GRAIN_COLOR[2] - 8),
+                        (mark.right - 1, mark.bottom - 1, 1, 1),
                     )
 
         for kind, x, y, size in self.sand_details:
@@ -669,49 +942,58 @@ class BeachWorld:
 
     def _draw_pier_and_rowboat(self, screen, camera, elapsed):
         """Draw a weathered coastal pier and bobbing rowboat at the surf."""
-        pier_world = pygame.Rect(680, 442, 82, 168)
+        pier_world = pygame.Rect(637, 466, 168, 119)
         pier_screen = camera.apply(pier_world)
         if not pier_screen.inflate(140, 60).colliderect(screen.get_rect()):
             return
 
-        # Water shadow under pier
-        pygame.draw.rect(
+        # Soft oval water shadow, clipped naturally by the transparent dock art.
+        pygame.draw.ellipse(
             screen,
             (32, 92, 108),
-            (pier_screen.x + 6, pier_screen.y + 8, pier_screen.width, pier_screen.height - 8),
+            pier_screen.inflate(-10, -10).move(5, 12),
         )
-        # Wooden pilings
-        for post_x in (pier_screen.x + 6, pier_screen.right - 12):
-            for post_y in (
-                pier_screen.y + 10,
-                pier_screen.centery,
-                pier_screen.bottom - 16,
-            ):
-                pygame.draw.rect(screen, (88, 59, 38), (post_x, post_y, 7, 16))
-                pygame.draw.rect(screen, (148, 108, 72), (post_x + 1, post_y, 4, 4))
+        if self._pier_sprite is not None:
+            sprite = self._pier_render_sprite
+            if sprite.get_size() != pier_screen.size:
+                sprite = pygame.transform.scale(self._pier_sprite, pier_screen.size)
+            screen.blit(sprite, pier_screen.topleft)
+        else:
+            # Keep the existing procedural dock when the atlas art is unavailable.
+            for post_x in (pier_screen.x + 6, pier_screen.right - 12):
+                for post_y in (
+                    pier_screen.y + 10,
+                    pier_screen.centery,
+                    pier_screen.bottom - 16,
+                ):
+                    pygame.draw.rect(screen, (88, 59, 38), (post_x, post_y, 7, 16))
+                    pygame.draw.rect(screen, (148, 108, 72), (post_x + 1, post_y, 4, 4))
 
-        # Horizontal deck planks
-        plank_h = max(4, round(8 * camera.zoom))
-        for y in range(pier_screen.y, pier_screen.bottom - plank_h, plank_h + 2):
-            pygame.draw.rect(screen, (94, 62, 39), (pier_screen.x, y, pier_screen.width, plank_h + 1))
-            pygame.draw.rect(
-                screen,
-                (164, 117, 74) if (y // (plank_h + 2)) % 2 == 0 else (152, 107, 67),
-                (pier_screen.x + 2, y + 1, pier_screen.width - 4, plank_h - 1),
-            )
+            plank_h = max(4, round(8 * camera.zoom))
+            for y in range(pier_screen.y, pier_screen.bottom - plank_h, plank_h + 2):
+                pygame.draw.rect(screen, (94, 62, 39), (pier_screen.x, y, pier_screen.width, plank_h + 1))
+                pygame.draw.rect(
+                    screen,
+                    (164, 117, 74) if (y // (plank_h + 2)) % 2 == 0 else (152, 107, 67),
+                    (pier_screen.x + 2, y + 1, pier_screen.width - 4, plank_h - 1),
+                )
 
         # Moored rowboat gently bobbing beside the pier
         boat_bob = math.sin(elapsed * 2.1) * 3.5
-        boat_rect = camera.apply(pygame.Rect(584, round(478 + boat_bob), 68, 34))
-        pygame.draw.ellipse(screen, (38, 104, 118), boat_rect.move(3, 5))
-        pygame.draw.ellipse(screen, (96, 62, 38), boat_rect)
-        pygame.draw.ellipse(screen, (166, 116, 72), boat_rect.inflate(-6, -6))
-        pygame.draw.ellipse(screen, (124, 82, 48), boat_rect.inflate(-14, -12))
-        pygame.draw.rect(
-            screen,
-            (188, 141, 92),
-            (boat_rect.centerx - 4, boat_rect.y + 5, 8, boat_rect.height - 10),
-        )
+        boat_world = pygame.Rect(552, round(506 + boat_bob), 78, 39)
+        boat_rect = camera.apply(boat_world)
+        if boat_rect.colliderect(screen.get_rect()):
+            if self._rowboat_sprite is not None:
+                boat_sprite = self._rowboat_render_cache.get(boat_rect.size)
+                if boat_sprite is None:
+                    boat_sprite = pygame.transform.scale(self._rowboat_sprite, boat_rect.size)
+                    self._rowboat_render_cache[boat_rect.size] = boat_sprite
+                screen.blit(boat_sprite, boat_rect)
+            else:
+                pygame.draw.ellipse(screen, (38, 104, 118), boat_rect.move(3, 5))
+                pygame.draw.ellipse(screen, (96, 62, 38), boat_rect)
+                pygame.draw.ellipse(screen, (166, 116, 72), boat_rect.inflate(-6, -6))
+                pygame.draw.ellipse(screen, (124, 82, 48), boat_rect.inflate(-14, -12))
         # Mooring rope
         pygame.draw.line(
             screen,
@@ -732,26 +1014,14 @@ class BeachWorld:
     ):
         """Draw scenery and actors in a shared depth-sorted world layer."""
         viewport = screen.get_rect()
-        drawables = []
-        for item in self.objects:
-            if item.kind in self.MARKET_STALLS:
-                drawables.extend(
-                    (
-                        (item.rect.y + 91, 0, item, "back"),
-                        (item.rect.y + 126, 0, item, "counter"),
-                        (item.rect.bottom, 0, item, "base"),
-                    )
-                )
-            else:
-                drawables.append((item.rect.bottom, 0, item, None))
+        drawables = list(self._visible_static_drawables(screen, camera))
         drawables.extend(
-            (actor.rect.bottom, 1, actor, None)
+            (actor.rect.bottom, 1, actor, None, None)
             for actor in extra_objects
         )
 
-        for depth, kind, item, layer in sorted(
-            drawables,
-            key=lambda entry: entry[0],
+        for depth, kind, item, layer, cached_rect in sorted(
+            drawables, key=lambda entry: entry[0]
         ):
             is_foreground = (
                 player_rect is not None
@@ -766,7 +1036,7 @@ class BeachWorld:
             ):
                 continue
 
-            rect = camera.apply(item.rect)
+            rect = cached_rect or camera.apply(item.rect)
             if not rect.inflate(20, 20).colliderect(viewport):
                 continue
             if kind == 0:
@@ -776,11 +1046,37 @@ class BeachWorld:
 
     def _draw_object(self, screen, item, rect, elapsed, layer=None):
         self._draw_object_shadow(screen, item, rect, layer)
-        if rect.size == item.rect.size:
-            self._draw_object_shape(screen, item, rect, elapsed, layer)
+        sprite_path = self._atlas_sprite_path(item)
+        if sprite_path is not None:
+            sprite = load_png(sprite_path, rect.size)
+            if sprite is not None:
+                sway = self._atlas_sway(item, elapsed, rect)
+                screen.blit(sprite, rect.move(sway, 0))
+                return
+
+        phase = self.marketplace_phase if item.kind in self.MARKET_STALLS else None
+        cache_key = (id(item), layer, rect.size, phase)
+        if item.kind not in self.DYNAMIC_FALLBACK_KINDS:
+            cached = self._procedural_sprite_cache.get(cache_key)
+            if cached is None:
+                base = pygame.Surface(item.rect.size, pygame.SRCALPHA, 32)
+                self._draw_object_shape(
+                    base,
+                    item,
+                    base.get_rect(),
+                    elapsed,
+                    layer,
+                )
+                cached = (
+                    base
+                    if base.get_size() == rect.size
+                    else pygame.transform.scale(base, rect.size)
+                ).copy()
+                self._procedural_sprite_cache[cache_key] = cached
+            screen.blit(cached, rect)
             return
 
-        object_surface = pygame.Surface(item.rect.size, pygame.SRCALPHA)
+        object_surface = get_scratch_surface(item.rect.size)
         self._draw_object_shape(
             object_surface,
             item,
@@ -788,8 +1084,35 @@ class BeachWorld:
             elapsed,
             layer,
         )
-        scaled_surface = pygame.transform.scale(object_surface, rect.size)
+        scaled_surface = (
+            object_surface
+            if object_surface.get_size() == rect.size
+            else pygame.transform.scale(object_surface, rect.size)
+        )
         screen.blit(scaled_surface, rect)
+
+    def _atlas_sprite_path(self, item):
+        paths = self.ATLAS_SPRITES.get(item.kind)
+        if paths is None:
+            paths = self.grass_field.ATLAS_SPRITES.get(item.kind)
+        if not paths:
+            return None
+        seed = abs(item.rect.x * 31 + item.rect.y * 17)
+        return paths[seed % len(paths)]
+
+    @staticmethod
+    def _atlas_sway(item, elapsed, rect):
+        scale = rect.width / max(1, item.rect.width)
+        if item.kind == "palm":
+            return round(math.sin(elapsed * 1.2 + item.rect.x) * 1.5 * scale)
+        if item.kind == "field_tree":
+            seed = item.rect.x * 31 + item.rect.y * 17
+            return round(math.sin(elapsed * 0.9 + seed * 0.01) * 1.4 * scale)
+        if item.kind in ("bush", "flower"):
+            phase = item.rect.x * 0.013 + item.rect.y * 0.009
+            amplitude = 0.75 if item.kind == "bush" else 1.3
+            return round(math.sin(elapsed * 0.85 + phase) * amplitude * scale)
+        return 0
 
     @staticmethod
     def _draw_object_shadow(screen, item, rect, layer):
@@ -839,42 +1162,21 @@ class BeachWorld:
             else settings.SAND_SHADOW_COLOR
         )
         pygame.draw.ellipse(screen, shadow_color, shadow)
-        if item.kind == "palm":
-            crown = (
-                shadow.centerx + shadow.width // 6,
-                shadow.centery,
-            )
-            for index in range(7):
-                angle = math.tau * index / 7
-                direction = pygame.Vector2(
-                    math.cos(angle) * shadow.width * 0.42,
-                    math.sin(angle) * shadow.height * 0.78,
-                )
-                end = pygame.Vector2(crown) + direction
-                pygame.draw.line(
-                    screen,
-                    (191, 157, 108),
-                    crown,
-                    (round(end.x), round(end.y)),
-                    max(2, round(rect.width * 0.025)),
-                )
-                perpendicular = pygame.Vector2(-math.sin(angle), math.cos(angle))
-                for leaflet_index in range(1, 5):
-                    stem = pygame.Vector2(crown) + direction * (
-                        leaflet_index / 5
-                    )
-                    length = max(2, round(rect.width * 0.045))
-                    for side in (-1, 1):
-                        tip = stem + perpendicular * length * side
-                        pygame.draw.line(
-                            screen,
-                            (191, 157, 108),
-                            (round(stem.x), round(stem.y)),
-                            (round(tip.x), round(tip.y)),
-                            2,
-                        )
 
     def _draw_object_shape(self, screen, item, rect, elapsed, layer=None):
+        sprite_paths = self.ATLAS_SPRITES.get(item.kind)
+        if sprite_paths:
+            seed = abs(item.rect.x * 31 + item.rect.y * 17)
+            sprite_path = sprite_paths[seed % len(sprite_paths)]
+            sprite = load_png(sprite_path, rect.size)
+            if sprite is not None:
+                if item.kind == "palm":
+                    sway = round(math.sin(elapsed * 1.2 + item.rect.x) * 1.5)
+                    screen.blit(sprite, rect.move(sway, 0))
+                else:
+                    screen.blit(sprite, rect)
+                return
+
         if item.kind in self.grass_field.OBJECT_SIZES:
             self.grass_field.draw_object(screen, item, rect, elapsed)
         elif item.kind in self.MARKET_STALLS:

@@ -62,6 +62,7 @@ from game.hud import (
     story_journal_tab_rects,
     shop_buy_button_rect,
     shop_close_button_rect,
+    shop_repair_button_rect,
     shop_upgrade_rects,
     wardrobe_action_button_rects,
     wardrobe_category_rects,
@@ -123,7 +124,12 @@ from game.treasure import (
     TreasureField,
 )
 from game.upgrades import UPGRADE_CATALOG, UpgradeManager
-from game.ui import button_at, draw_beach_cursor, get_game_font
+from game.ui import (
+    button_at,
+    clear_game_font_cache,
+    draw_beach_cursor,
+    get_game_font,
+)
 from game.wildlife import BeachWildlife
 from game.world import BeachWorld
 
@@ -235,6 +241,10 @@ def run():
     defeating_monster = None
     sleep_transition_phase = None
     sleep_transition_elapsed = 0.0
+    house_transition_phase = None
+    house_transition_elapsed = 0.0
+    house_transition_entering = False
+    house_door_locked = False
     footprint_timer = 0.0
     footprint_side = 1
     dig_particle_timer = 0.0
@@ -264,9 +274,11 @@ def run():
         nonlocal player, treasures, session, app_state
         nonlocal message, message_timer, dig_progress, dig_attempted
         nonlocal active_dialogue, defeat_animation_timer, defeating_monster
+        nonlocal house_door_locked
         night_monster.dismiss()
         sand_snake.dismiss()
         house.reset_session()
+        house_door_locked = False
         bonfire_system.reset()
         player = Player()
         treasures = TreasureField(
@@ -295,9 +307,11 @@ def run():
         nonlocal player, treasures, session, app_state
         nonlocal message, message_timer, dig_progress, dig_attempted
         nonlocal active_dialogue, defeat_animation_timer, defeating_monster
+        nonlocal house_door_locked
         night_monster.dismiss()
         sand_snake.dismiss()
         house.reset_session()
+        house_door_locked = False
         bonfire_system.reset()
         player = None
         treasures = None
@@ -348,6 +362,7 @@ def run():
     def activate_new_game_confirmation(index):
         nonlocal app_state, selected_new_game_confirmation_index
         nonlocal active_dialogue, message, message_color, message_timer
+        nonlocal house_door_locked
         selected_new_game_confirmation_index = index
         if NEW_GAME_CONFIRMATION_OPTIONS[index] == "Cancel":
             app_state = "menu"
@@ -361,7 +376,8 @@ def run():
         day_night.reset(settings.IN_GAME_START_HOUR)
         synchronize_location_access()
         begin_session()
-        house.enter(player)
+        house.enter(player, return_position=house.exterior_doorstep_spawn)
+        house_door_locked = True
         app_state = "house"
         active_dialogue = DialogueSession(
             "Storm-washed note",
@@ -369,12 +385,30 @@ def run():
                 "If you are reading this, the lighthouse light went out before dawn.",
                 "Find the brass mechanism by the western pier. It belongs in the lighthouse wheel.",
                 "Leave through the cottage door. Follow the shore, and do not trust the sand after dark.",
-                "Your first objective: reach the beach and use the metal detector.",
+                "A field kit with a metal detector and shovel is beside the chart table. Take it before you head to the beach.",
             ),
         )
         message = "NEW OBJECTIVE: Reach the beach and search with the detector"
         message_color = settings.RARITY_COLORS["Uncommon"]
         message_timer = 8.0
+
+    def begin_house_transition(entering):
+        nonlocal app_state, house_transition_phase
+        nonlocal house_transition_elapsed, house_transition_entering
+        nonlocal house_door_locked, dig_progress, dig_attempted
+        if app_state not in ("playing", "house"):
+            return
+        night_monster.dismiss()
+        sand_snake.dismiss()
+        if bonfire_system.placement_mode:
+            bonfire_system.cancel_placement()
+        dig_progress = 0
+        dig_attempted = False
+        house_transition_entering = entering
+        house_transition_phase = "out"
+        house_transition_elapsed = 0.0
+        house_door_locked = True
+        app_state = "house_transition"
 
     def begin_defeat_animation(monster):
         nonlocal app_state, defeat_animation_timer, defeating_monster
@@ -580,6 +614,28 @@ def run():
             shop_message_color = settings.CONDITION_COLORS["Brand New"]
         else:
             shop_message = "Not enough coins for that upgrade."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def repair_shovel():
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        if not progression.owns_equipment("shovel"):
+            shop_message = "Collect the starter shovel before repairing it."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+        elif progression.shovel_repair_cost == 0:
+            shop_message = "Your shovel is already in good condition."
+            shop_message_color = settings.HUD_TEXT_COLOR
+        elif progression.repair_shovel():
+            shop_message = (
+                "Shovel repaired to "
+                f"{progression.max_shovel_durability} uses."
+            )
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = (
+                f"Repair costs {progression.shovel_repair_cost} coins."
+            )
             shop_message_color = settings.CONDITION_COLORS["Unusable"]
 
     def equip_selected_cosmetic():
@@ -808,6 +864,7 @@ def run():
         detector_active = False
         digging_active = False
         player_moving = False
+        house_transition_request = None
         sand_snake_moving = False
         sand_snake_warning = False
         sand_snake_position = None
@@ -834,7 +891,8 @@ def run():
                 bonfire_system.update(delta_time)
             if dawn_crossed:
                 record_dawn_progress(day_night.dawns_crossed_last_advance)
-        wildlife.update(delta_time * day_night.wildlife_activity)
+        if app_state != "house_transition":
+            wildlife.update(delta_time * day_night.wildlife_activity)
 
         input_manager.begin_frame()
         sync_mobile_controls()
@@ -1166,6 +1224,11 @@ def run():
                             event.pos,
                         ):
                             purchase_upgrade()
+                        elif click_started_and_ended(
+                            shop_repair_button_rect(),
+                            event.pos,
+                        ):
+                            repair_shovel()
                         else:
                             clicked_index = clicked_button_index(
                                 shop_upgrade_rects(),
@@ -1299,7 +1362,19 @@ def run():
                     app_state = "paused"
                     selected_pause_index = 0
                 elif Action.INTERACT in pressed_actions:
-                    if house.near_bed(player.collision_rect):
+                    if (
+                        progression.starter_kit_available
+                        and house.near_starter_kit(player.collision_rect)
+                    ):
+                        progression.collect_starter_kit()
+                        message = (
+                            "Starter kit collected: Metal Detector and Shovel."
+                        )
+                        message_color = settings.CONDITION_COLORS["Brand New"]
+                        message_timer = (
+                            settings.TREASURE_FOUND_MESSAGE_DURATION
+                        )
+                    elif house.near_bed(player.collision_rect):
                         if day_night.is_night:
                             selected_sleep_option_index = 0
                             app_state = "sleep_confirmation"
@@ -1309,11 +1384,6 @@ def run():
                             message_timer = (
                                 settings.TREASURE_FOUND_MESSAGE_DURATION
                             )
-                    elif house.near_exit(player.collision_rect):
-                        house.exit(player)
-                        app_state = "playing"
-                        camera.initialized = False
-                        camera.follow(player.rect, 0, world.bounds)
             elif app_state == "playing":
                 if cancel_pressed:
                     if bonfire_system.placement_mode:
@@ -1356,16 +1426,6 @@ def run():
                 elif Action.OPEN_JOURNAL in pressed_actions:
                     overlay_return_state = "playing"
                     app_state = "story"
-                elif (
-                    Action.INTERACT in pressed_actions
-                    and house.near_entrance(player.collision_rect)
-                ):
-                    house.enter(player)
-                    night_monster.dismiss()
-                    sand_snake.dismiss()
-                    dig_progress = 0
-                    dig_attempted = False
-                    app_state = "house"
                 elif Action.INTERACT in pressed_actions:
                     interaction_message = bonfire_system.interact(
                         player.collision_rect
@@ -1627,6 +1687,8 @@ def run():
                     ) % len(UPGRADE_CATALOG)
                 elif event.key == pygame.K_SPACE:
                     purchase_upgrade()
+                elif event.key == pygame.K_r:
+                    repair_shovel()
 
         sync_mobile_controls()
         if (
@@ -1635,18 +1697,59 @@ def run():
             and active_dialogue is None
         ):
             movement_input = input_manager.movement_vector()
-            digging = input_manager.is_held(Action.DIG)
+            dig_input = input_manager.is_held(Action.DIG)
+            shovel_ready = (
+                progression.owns_equipment("shovel")
+                and progression.shovel_durability > 0
+            )
+            digging = dig_input and shovel_ready
             action = "digging" if digging else "searching"
-            detector_active = not digging
+            detector_active = (
+                not dig_input and progression.owns_equipment("detector")
+            )
+            if dig_input and not shovel_ready and not dig_attempted:
+                message = (
+                    "Your shovel is broken. Repair it at the UPGRADE booth."
+                    if progression.owns_equipment("shovel")
+                    else "Collect the shovel from the cottage starter kit first."
+                )
+                message_color = settings.CONDITION_COLORS["Unusable"]
+                message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                dig_attempted = True
             previous_player_position = player.position.copy()
+            previous_player_collision = player.collision_rect.copy()
+            collision_padding = math.ceil(
+                settings.PLAYER_SPEED * max(0.0, delta_time)
+            ) + 2
             player.update(
                 movement_input,
                 delta_time,
                 world.bounds,
-                world.solid_rects,
+                world.collision_candidates(
+                    player.collision_rect.inflate(
+                        collision_padding * 2,
+                        collision_padding * 2,
+                    )
+                ),
                 action,
             )
             player_moving = player.position != previous_player_position
+            if house_door_locked:
+                if (
+                    player.collision_rect.top
+                    >= house.exterior_solid_rect.bottom + 72
+                ):
+                    house_door_locked = False
+            if (
+                not house_door_locked
+                and house.crossed_entrance(
+                    previous_player_collision,
+                    player.collision_rect,
+                    movement_input,
+                    delta_time,
+                )
+            ):
+                house_transition_request = "enter"
             if player_moving:
                 footprint_timer += delta_time
                 if footprint_timer >= 0.24:
@@ -1669,7 +1772,11 @@ def run():
                 ):
                     story_notification_queue.append(location.notification)
                     add_story_artifacts(location.reward_artifacts)
-            if digging and not dig_attempted:
+            if (
+                digging
+                and not dig_attempted
+                and house_transition_request is None
+            ):
                 backpack_capacity = int(
                     progression.current_upgrade("backpack").value
                 )
@@ -1707,6 +1814,7 @@ def run():
                             player.collision_rect.center
                         )
                         if collected_treasure is not None:
+                            progression.use_shovel()
                             audio.play_discovery()
                             effects.spawn_discovery_burst(player.collision_rect.center)
                             definition = collected_treasure.definition
@@ -1839,6 +1947,22 @@ def run():
                         else:
                             message = "No treasure close enough to dig."
                             message_color = settings.HUD_TEXT_COLOR
+                        if collected_treasure is not None:
+                            if progression.shovel_durability == 0:
+                                message += (
+                                    " Shovel broke; repair it at the UPGRADE booth."
+                                )
+                                message_color = settings.CONDITION_COLORS[
+                                    "Unusable"
+                                ]
+                            elif (
+                                progression.shovel_durability
+                                / progression.max_shovel_durability
+                                <= 0.2
+                            ):
+                                message += (
+                                    " Shovel is wearing out; repair it at the UPGRADE booth."
+                                )
                         message_timer = (
                             settings.TREASURE_FOUND_MESSAGE_DURATION
                         )
@@ -1846,7 +1970,10 @@ def run():
                         dig_attempted = True
             elif not digging:
                 dig_progress = 0
-                dig_attempted = False
+                if not dig_input:
+                    dig_attempted = False
+            if house_transition_request == "enter":
+                begin_house_transition(entering=True)
             digging_active = digging and dig_progress > 0
             if app_state == "playing":
                 previous_snake_state = sand_snake.state
@@ -1899,6 +2026,7 @@ def run():
                     message = ""
         elif app_state == "house":
             previous_player_position = player.position.copy()
+            previous_player_collision = player.collision_rect.copy()
             player.update(
                 input_manager.movement_vector(),
                 delta_time,
@@ -1907,6 +2035,44 @@ def run():
                 "idle",
             )
             player_moving = player.position != previous_player_position
+            if house_door_locked:
+                exit_threshold = house.interior_solids[3].top
+                if player.collision_rect.bottom <= exit_threshold - 72:
+                    house_door_locked = False
+            if (
+                not house_door_locked
+                and house.crossed_exit(
+                    previous_player_collision,
+                    player.collision_rect,
+                )
+            ):
+                begin_house_transition(entering=False)
+        elif app_state == "house_transition":
+            house_transition_elapsed += delta_time
+            if (
+                house_transition_phase == "out"
+                and house_transition_elapsed >= SLEEP_FADE_SECONDS
+            ):
+                if house_transition_entering:
+                    house.enter(
+                        player,
+                        return_position=player.position.copy(),
+                    )
+                else:
+                    house.exit(player)
+                    camera.initialized = False
+                    camera.follow(player.rect, 0, world.bounds)
+                house_transition_phase = "in"
+                house_transition_elapsed = 0.0
+            elif (
+                house_transition_phase == "in"
+                and house_transition_elapsed >= SLEEP_FADE_SECONDS
+            ):
+                app_state = (
+                    "house" if house_transition_entering else "playing"
+                )
+                house_transition_phase = None
+                house_transition_elapsed = 0.0
         elif app_state == "sleep_transition":
             sleep_transition_elapsed += delta_time
             if (
@@ -1947,8 +2113,9 @@ def run():
 
         if world.marketplace_phase != day_night.phase:
             world.set_marketplace_phase(day_night.phase)
-        shopkeepers.update(delta_time, day_night.phase)
-        story_npcs.update(delta_time)
+        if app_state != "house_transition":
+            shopkeepers.update(delta_time, day_night.phase)
+            story_npcs.update(delta_time)
 
         nearest_distance = None
         nearest_position = None
@@ -2018,11 +2185,24 @@ def run():
         if app_state == "playing":
             bonfire_system.draw_resources(screen, camera, elapsed)
         if house.inside and player is not None:
-            house.draw_interior(screen, day_night.phase)
-            player.draw(screen, wardrobe.equipped)
+            house.draw_interior(
+                screen,
+                day_night.phase,
+                lambda target: player.draw(target, wardrobe.equipped),
+                player.collision_rect.bottom,
+                progression.starter_kit_available,
+            )
             if app_state == "house":
                 if message and message_timer > 0:
                     prompt = message
+                elif (
+                    progression.starter_kit_available
+                    and house.near_starter_kit(player.collision_rect)
+                ):
+                    prompt = (
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        "Take the field kit"
+                    )
                 elif house.near_bed(player.collision_rect):
                     prompt = (
                         f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
@@ -2031,10 +2211,7 @@ def run():
                         else "You can sleep here after nightfall."
                     )
                 elif house.near_exit(player.collision_rect):
-                    prompt = (
-                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
-                        "Exit the cottage"
-                    )
+                    prompt = "Walk down through the doorway to leave"
                 else:
                     move_keys = ", ".join(
                         f"{direction}: "
@@ -2049,7 +2226,7 @@ def run():
                     prompt = (
                         f"Move ({move_keys})  |  "
                         f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
-                        "Use the bed or door"
+                        "Use the bed"
                     )
                 draw_house_prompt(screen, font, prompt)
         elif player is not None:
@@ -2094,7 +2271,6 @@ def run():
                     bonfire_placement_position(),
                 )
             effects.draw(screen, camera, particles_enabled)
-            bonfire_system.draw_glows(screen, camera)
             if detector_active and treasures is not None:
                 draw_proximity_indicator(
                     screen,
@@ -2126,6 +2302,7 @@ def run():
                 ),
                 bonfire_lights=bonfire_system.active_light_positions,
             )
+            bonfire_system.draw_glows(screen, camera)
             house.draw_exterior_glow(
                 screen,
                 camera,
@@ -2213,6 +2390,9 @@ def run():
                 compass_bearing=compass_bearing,
                 weather=day_night.weather,
                 key_bindings=input_manager.key_bindings,
+                shovel_durability=progression.shovel_durability,
+                shovel_max_durability=progression.max_shovel_durability,
+                shovel_owned=progression.owns_equipment("shovel"),
             )
             mission = story_journal.current_milestone
             mission_objectives = {
@@ -2437,14 +2617,20 @@ def run():
                 mouse_position,
                 pressed_position,
             )
-        if app_state == "sleep_transition":
+        if app_state in ("sleep_transition", "house_transition"):
+            if app_state == "house_transition":
+                transition_phase = house_transition_phase
+                transition_elapsed = house_transition_elapsed
+            else:
+                transition_phase = sleep_transition_phase
+                transition_elapsed = sleep_transition_elapsed
             progress = min(
                 1.0,
-                sleep_transition_elapsed / SLEEP_FADE_SECONDS,
+                transition_elapsed / SLEEP_FADE_SECONDS,
             )
             alpha = (
                 round(255 * progress)
-                if sleep_transition_phase == "out"
+                if transition_phase == "out"
                 else round(255 * (1 - progress))
             )
             sleep_fade_surface.fill((0, 0, 0, alpha))
@@ -2487,6 +2673,7 @@ def run():
 
     house_progress.save_time(day_night.total_game_seconds)
     pygame.mouse.set_visible(True)
+    clear_game_font_cache()
     pygame.quit()
 
 

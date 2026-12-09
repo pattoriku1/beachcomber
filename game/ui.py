@@ -43,6 +43,11 @@ def get_game_font(size, bold=False):
     return font
 
 
+def clear_game_font_cache():
+    """Release cached Pygame fonts before the font subsystem shuts down."""
+    _FONT_CACHE.clear()
+
+
 def get_overlay_surface(size, fill_color=None):
     """Return a cached full-screen SRCALPHA surface, optionally filled."""
     key = tuple(size)

@@ -5,6 +5,7 @@ import math
 import pygame
 
 from game import settings
+from game.asset_loader import load_png
 
 
 class Bonfire:
@@ -17,6 +18,8 @@ class Bonfire:
     REFUEL_SECONDS = settings.BONFIRE_REFUEL_SECONDS
     LOW_FUEL_SECONDS = 30.0
     _glow_cache = {}
+    _sprite_cache = {}
+    _scaled_sprite_cache = {}
 
     def __init__(self, position):
         self.position = pygame.Vector2(position)
@@ -51,44 +54,59 @@ class Bonfire:
         self.burning = self.fuel_seconds > 0
 
     def draw(self, screen, camera):
-        sprite = pygame.Surface(self.SIZE, pygame.SRCALPHA)
-        pygame.draw.ellipse(sprite, (47, 35, 29, 100), (5, 33, 42, 11))
+        sprite = self._sprite_cache.get(self.burning)
+        if sprite is None:
+            asset = load_png("environment/decorations/campfire.png", self.SIZE)
+            if asset is not None:
+                sprite = asset.copy()
+            else:
+                sprite = pygame.Surface(self.SIZE, pygame.SRCALPHA)
+                pygame.draw.ellipse(sprite, (47, 35, 29, 100), (5, 33, 42, 11))
+                pygame.draw.line(sprite, (101, 65, 39), (10, 34), (40, 30), 7)
+                pygame.draw.line(sprite, (137, 83, 44), (12, 30), (39, 36), 6)
+            self._sprite_cache[self.burning] = sprite
+        target_rect = camera.apply(self.rect)
+        if self.burning:
+            key = (True, target_rect.size)
+            base = self._scaled_sprite_cache.get(key)
+            if base is None:
+                base = pygame.transform.scale(self._sprite_cache[True], target_rect.size)
+                self._scaled_sprite_cache[key] = base
+            screen.blit(base, target_rect)
         if self.burning:
             flicker = math.sin(self.elapsed * 11) * 2
-            pygame.draw.line(sprite, (101, 65, 39), (10, 34), (40, 30), 7)
-            pygame.draw.line(sprite, (137, 83, 44), (12, 30), (39, 36), 6)
-            pygame.draw.polygon(
-                sprite,
-                (231, 91, 39, 235),
-                (
-                    (19, 34),
-                    (17, round(24 + flicker)),
-                    (25, 10),
-                    (31, round(24 - flicker)),
-                    (34, 34),
-                ),
-            )
-            pygame.draw.polygon(
-                sprite,
-                (255, 190, 75, 245),
-                ((22, 33), (23, 23), (28, 16), (31, 26), (30, 34)),
-            )
-            pygame.draw.ellipse(sprite, (255, 225, 141, 215), (25, 24, 5, 9))
+            flame_height = round(24 + flicker)
+            target = target_rect
+            cx = target.centerx
+            base_y = target.bottom - max(8, round(13 * camera.zoom))
+            scale = camera.zoom
+            pygame.draw.polygon(screen, (237, 91, 38), (
+                (cx - round(8 * scale), base_y),
+                (cx - round(9 * scale), base_y - round((flame_height - 6) * scale)),
+                (cx, base_y - round((flame_height + 3) * scale)),
+                (cx + round(8 * scale), base_y - round((flame_height - 5) * scale)),
+                (cx + round(7 * scale), base_y),
+            ))
+            pygame.draw.polygon(screen, (255, 194, 75), (
+                (cx - round(4 * scale), base_y),
+                (cx - round(4 * scale), base_y - round((flame_height - 7) * scale)),
+                (cx + round(2 * scale), base_y - round((flame_height - 3) * scale)),
+                (cx + round(4 * scale), base_y),
+            ))
             for ember_index in range(4):
                 ember_cycle = (self.elapsed * 0.9 + ember_index * 0.27) % 1.0
                 ember_x = 26 + round(math.sin(self.elapsed * 4.2 + ember_index * 2.1) * 7)
                 ember_y = round(26 - ember_cycle * 24)
                 ember_color = (255, 212, 108) if ember_index % 2 == 0 else (255, 142, 68)
-                pygame.draw.rect(sprite, ember_color, (ember_x, ember_y, 2, 2))
-        else:
-            pygame.draw.line(sprite, (82, 72, 62), (10, 34), (40, 30), 7)
-            pygame.draw.line(sprite, (106, 88, 69), (12, 30), (39, 36), 6)
-            pygame.draw.circle(sprite, (110, 97, 82), (27, 24), 5)
+                point = (target.x + round(ember_x * scale), target.y + round(ember_y * scale))
+                pygame.draw.rect(screen, ember_color, (*point, max(1, round(2 * scale)), max(1, round(2 * scale))))
 
-        target_rect = camera.apply(self.rect)
-        if target_rect.size != sprite.get_size():
-            sprite = pygame.transform.scale(sprite, target_rect.size)
-        screen.blit(sprite, target_rect)
+        if not self.burning:
+            pygame.draw.ellipse(screen, (47, 35, 29), target_rect.inflate(-10, -9))
+            pygame.draw.line(screen, (82, 72, 62), target_rect.bottomleft, target_rect.bottomright, max(2, round(7 * camera.zoom)))
+            pygame.draw.line(screen, (106, 88, 69), target_rect.midleft, target_rect.midright, max(2, round(5 * camera.zoom)))
+            pygame.draw.circle(screen, (110, 97, 82), target_rect.center, max(2, round(5 * camera.zoom)))
+            return
 
     @classmethod
     def _glow_surface(cls, radius):
@@ -114,6 +132,7 @@ class Bonfire:
             return
         radius = max(1, round(self.PROTECTION_RADIUS * camera.zoom))
         glow = self._glow_surface(radius)
+        glow.set_alpha(round(128 + math.sin(self.elapsed * 8.7) * 18))
         center = (
             round((self.position.x - camera.offset.x) * camera.zoom),
             round((self.position.y - camera.offset.y) * camera.zoom),

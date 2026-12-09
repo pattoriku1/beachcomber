@@ -15,10 +15,12 @@ import pygame
 
 from game import settings
 from game import app as beachcomber_app
+from game.asset_loader import load_png
 from game.camera import Camera
 from game.collection import CollectionBook
 from game.customization import CosmeticWardrobe
 from game.day_night import DayNightCycle
+from game.house import _draw_asset
 from game.house import (
     HouseProgress,
     PlayerHouse,
@@ -90,6 +92,238 @@ class HouseTests(unittest.TestCase):
     def setUpClass(cls):
         pygame.init()
 
+    def test_interior_furniture_is_scaled_to_the_player(self):
+        house = PlayerHouse()
+        bed = house.BED_RECT
+        table = house.TABLE_RECT
+
+        self.assertLessEqual(bed.width, settings.PLAYER_WIDTH * 5)
+        self.assertLessEqual(bed.height, settings.PLAYER_HEIGHT * 3)
+        self.assertLessEqual(table.width, settings.PLAYER_WIDTH * 4)
+        self.assertLessEqual(table.height, settings.PLAYER_HEIGHT * 1.5)
+        self.assertTrue(house.BED_SOLID.contains(bed))
+        self.assertTrue(table.contains(house.TABLE_SOLID))
+
+    def test_bed_sprite_uses_reserved_position_and_keeps_procedural_fallback(self):
+        house = PlayerHouse()
+        self.assertEqual(house.BED_SPRITE_PATH, "cottage/interior/furniture/bed.png")
+        self.assertEqual(house.BED_SPRITE_SIZE, (202, 154))
+        self.assertEqual(house.BED_RECT, pygame.Rect(228, 202, 190, 142))
+        self.assertEqual(house.BED_SOLID, pygame.Rect(218, 190, 210, 166))
+        self.assertEqual(house.BED_INTERACTION_RECT, pygame.Rect(190, 352, 282, 108))
+        self.assertEqual(house.BED_SOLID.bottom, 356)
+
+        screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
+        sprite = pygame.Surface(house.BED_SPRITE_SIZE, pygame.SRCALPHA, 32)
+        sprite.fill((31, 61, 91, 255))
+        with patch("game.house.load_png", return_value=sprite) as load_png:
+            house._draw_bed(screen)
+
+        load_png.assert_called_once_with(house.BED_SPRITE_PATH, house.BED_SPRITE_SIZE)
+        self.assertEqual(screen.get_at((235, 207)), (31, 61, 91, 255))
+
+        with patch("game.house.load_png", return_value=None):
+            with patch.object(house, "_draw_bed_procedural") as procedural:
+                house._draw_bed(screen)
+        procedural.assert_called_once_with(screen)
+
+    def test_provided_bed_png_loads_and_draws_at_reserved_location(self):
+        house = PlayerHouse()
+        sprite = load_png(house.BED_SPRITE_PATH, house.BED_SPRITE_SIZE)
+        self.assertIsNotNone(sprite)
+        self.assertEqual(sprite.get_size(), (202, 154))
+
+        opaque_pixel = next(
+            (
+                (x, y)
+                for y in range(sprite.get_height())
+                for x in range(sprite.get_width())
+                if sprite.get_at((x, y)).a == 255
+            ),
+            None,
+        )
+        self.assertIsNotNone(opaque_pixel)
+
+        screen = pygame.Surface(
+            (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+            pygame.SRCALPHA,
+            32,
+        )
+        with patch("game.house.load_png", wraps=load_png) as cached_loader:
+            house._draw_bed(screen)
+
+        cached_loader.assert_called_once_with(house.BED_SPRITE_PATH, house.BED_SPRITE_SIZE)
+        sprite_x, sprite_y = opaque_pixel
+        screen_x = house.BED_RECT.x + house.BED_SPRITE_OFFSET[0] + sprite_x
+        screen_y = house.BED_RECT.y + house.BED_SPRITE_OFFSET[1] + sprite_y
+        self.assertEqual(screen.get_at((screen_x, screen_y)), sprite.get_at(opaque_pixel))
+
+    def test_atlas_seafoam_rug_loads_and_keeps_procedural_fallback(self):
+        house = PlayerHouse()
+        sprite = load_png(house.BED_RUG_ASSET_PATH, house.BED_RUG_ASSET_SIZE)
+        self.assertIsNotNone(sprite)
+        self.assertEqual(sprite.get_size(), house.BED_RUG_ASSET_SIZE)
+
+        screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
+        with patch("game.house.load_png", wraps=load_png) as cached_loader:
+            house._draw_bed_rug(screen)
+        cached_loader.assert_called_once_with(
+            house.BED_RUG_ASSET_PATH,
+            house.BED_RUG_ASSET_SIZE,
+        )
+
+        with patch("game.house.load_png", return_value=None):
+            with patch("game.house._draw_rug") as procedural:
+                house._draw_bed_rug(screen)
+        procedural.assert_called_once_with(
+            screen,
+            house.BED_RUG_RECT,
+            ((73, 91, 80), (119, 126, 101), (92, 107, 86)),
+            20,
+        )
+
+    def test_cottage_atlas_furniture_and_decor_draw_in_the_existing_layout(self):
+        house = PlayerHouse()
+        screen = pygame.Surface(
+            (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+            pygame.SRCALPHA,
+        )
+        integrated_assets = {
+            "cottage/interior/furniture/bedside_table_lantern.png",
+            "cottage/interior/furniture/bookshelf_vine.png",
+            "cottage/interior/furniture/storage_chest.png",
+            "cottage/interior/furniture/kitchen_stove_sink.png",
+            "cottage/interior/furniture/table_lantern_mug.png",
+            "cottage/interior/furniture/stool.png",
+            "cottage/interior/furniture/console_plant_seascape.png",
+            "cottage/interior/decorations/palm_large_pot.png",
+            "cottage/interior/decorations/palm_small_pot.png",
+            "cottage/interior/decorations/canvas_sack.png",
+            "cottage/interior/decorations/rug_round_woven.png",
+            "cottage/interior/decorations/frame_shell.png",
+            "cottage/interior/decorations/frame_seascape.png",
+            "cottage/interior/decorations/ship_wheel.png",
+            "cottage/interior/decorations/banner_anchor.png",
+            "cottage/interior/decorations/hook_rack.png",
+            "cottage/interior/lighting/lantern_large.png",
+        }
+
+        with patch("game.house._draw_asset", wraps=_draw_asset) as draw_asset, patch(
+            "game.house.load_png",
+            wraps=load_png,
+        ) as cached_loader:
+            house.draw_interior(screen, "day")
+
+        drawn_assets = {
+            call.args[1]
+            for call in draw_asset.call_args_list
+        }
+        self.assertTrue(integrated_assets.issubset(drawn_assets))
+        loaded_assets = {
+            call.args[0]
+            for call in cached_loader.call_args_list
+        }
+        self.assertTrue(
+            {
+                "cottage/interior/windows/window_ocean.png",
+                "cottage/interior/windows/window_paned.png",
+            }.issubset(loaded_assets)
+        )
+        self.assertEqual(house.BED_SOLID, pygame.Rect(218, 190, 210, 166))
+        self.assertEqual(house.BED_INTERACTION_RECT, pygame.Rect(190, 352, 282, 108))
+        self.assertEqual(house.EXIT_INTERACTION_RECT, pygame.Rect(570, 525, 140, 112))
+
+    def test_bookshelf_atlas_missing_asset_uses_procedural_fallback(self):
+        house = PlayerHouse()
+        screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
+        with patch("game.house.load_png", return_value=None), patch.object(
+            house,
+            "_draw_bookshelf",
+            wraps=house._draw_bookshelf,
+        ) as draw_bookshelf:
+            house._draw_bookshelf(screen)
+        draw_bookshelf.assert_called_once_with(screen)
+        self.assertNotEqual(screen.get_at((509, 163)), (0, 0, 0, 255))
+
+    def test_bed_blocks_entry_but_is_approachable_from_each_side(self):
+        house = PlayerHouse()
+        bed = house.BED_SOLID
+        center_y = bed.centery - settings.PLAYER_COLLISION_OFFSET[1] - (
+            settings.PLAYER_COLLISION_HEIGHT // 2
+        )
+        side_positions = (
+            (
+                (
+                    bed.left
+                    - settings.PLAYER_COLLISION_OFFSET[0]
+                    - settings.PLAYER_COLLISION_WIDTH,
+                    center_y,
+                ),
+                pygame.Vector2(1, 0),
+            ),
+            (
+                (bed.right - settings.PLAYER_COLLISION_OFFSET[0], center_y),
+                pygame.Vector2(-1, 0),
+            ),
+            (
+                (
+                    bed.centerx - settings.PLAYER_WIDTH // 2,
+                    bed.top
+                    - settings.PLAYER_COLLISION_OFFSET[1]
+                    - settings.PLAYER_COLLISION_HEIGHT,
+                ),
+                pygame.Vector2(0, 1),
+            ),
+            (
+                (
+                    bed.centerx - settings.PLAYER_WIDTH // 2,
+                    bed.bottom - settings.PLAYER_COLLISION_OFFSET[1],
+                ),
+                pygame.Vector2(0, -1),
+            ),
+        )
+        for position, direction in side_positions:
+            player = Player()
+            player.set_position(position)
+            before = player.position.copy()
+            player.update(
+                direction,
+                0.25,
+                house.INTERIOR_BOUNDS,
+                house.interior_solids,
+            )
+            self.assertEqual(player.position, before)
+
+        self.assertTrue(
+            house.near_bed(
+                _player_rect_at(
+                    (
+                        bed.centerx - settings.PLAYER_WIDTH // 2,
+                        bed.bottom - settings.PLAYER_COLLISION_OFFSET[1],
+                    )
+                )
+            )
+        )
+
+        approaches = (
+            pygame.Rect(bed.left - 32, bed.top + 24, 30, 34),
+            pygame.Rect(bed.right + 4, bed.top + 24, 30, 34),
+            pygame.Rect(bed.centerx - 30, bed.top - 32, 60, 30),
+            pygame.Rect(bed.centerx - 30, bed.bottom + 2, 60, 30),
+        )
+        for approach in approaches:
+            self.assertTrue(
+                _reachable(
+                    house.INTERIOR_SPAWN,
+                    lambda player_rect, target=approach: player_rect.colliderect(
+                        target
+                    ),
+                    house.INTERIOR_BOUNDS,
+                    house.interior_solids,
+                    16,
+                )
+            )
+
     def test_house_has_a_clear_safe_and_accessible_world_placement(self):
         player = Player()
         world = BeachWorld(player.rect)
@@ -158,6 +392,15 @@ class HouseTests(unittest.TestCase):
                 16,
             )
         )
+        self.assertTrue(
+            _reachable(
+                player.position,
+                house.near_exit,
+                house.INTERIOR_BOUNDS,
+                house.interior_solids,
+                16,
+            )
+        )
 
         previous_position = player.position.copy()
         player.update(
@@ -179,10 +422,57 @@ class HouseTests(unittest.TestCase):
         self.assertEqual(player.position, exterior_position)
         self.assertFalse(house.exit(player))
 
+    def test_starter_kit_is_reachable_from_the_cottage_spawn(self):
+        house = PlayerHouse()
+        player = Player()
+        house.enter(player)
+
+        self.assertTrue(house.near_starter_kit(player.collision_rect))
+        self.assertFalse(
+            house.near_starter_kit(
+                pygame.Rect(900, 500, 22, 12)
+            )
+        )
+
+        screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
+        house.draw_interior(screen, "day", starter_kit_available=True)
+
+    def test_doorway_triggers_require_crossing_and_keep_safe_spawn(self):
+        house = PlayerHouse()
+        door_center = house.EXTERIOR_RECT.centerx
+        exterior_threshold = house.exterior_solid_rect.bottom
+        outside = pygame.Rect(door_center - 11, exterior_threshold + 3, 22, 12)
+        at_door = outside.move(0, -3)
+
+        self.assertTrue(house.crossed_entrance(outside, at_door))
+        self.assertFalse(house.crossed_entrance(at_door, outside))
+        beside_door = at_door.move(-45, 0)
+        self.assertFalse(house.crossed_entrance(outside, beside_door))
+
+        exit_threshold = house.interior_solids[3].top
+        inside = pygame.Rect(620, exit_threshold - 14, 22, 12)
+        across_exit = inside.move(0, 2)
+        self.assertTrue(house.crossed_exit(inside, across_exit))
+        outside_gap = pygame.Rect(550, exit_threshold - 14, 22, 12)
+        self.assertFalse(
+            house.crossed_exit(outside_gap, outside_gap.move(0, 2))
+        )
+
+        player = Player()
+        doorstep = house.exterior_doorstep_spawn
+        player.set_position(doorstep)
+        self.assertFalse(player.collision_rect.colliderect(house.exterior_solid_rect))
+        self.assertTrue(
+            house.enter(player, return_position=doorstep)
+        )
+        self.assertTrue(house.exit(player))
+        self.assertEqual(player.position, doorstep)
+        self.assertFalse(player.collision_rect.colliderect(house.exterior_solid_rect))
+
     def test_bed_is_interactable_and_house_walls_protect_monsters(self):
         house = PlayerHouse()
         player = Player()
-        player.set_position((200, 300))
+        player.set_position((200, 360))
         self.assertTrue(house.near_bed(player.collision_rect))
         self.assertFalse(house.near_exit(player.collision_rect))
 
@@ -281,6 +571,32 @@ class HouseTests(unittest.TestCase):
             )
         )
 
+    def test_interior_draw_layers_player_by_depth(self):
+        house = PlayerHouse()
+        screen = pygame.Surface(
+            (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+            pygame.SRCALPHA,
+        )
+        draw_order = []
+        with patch.object(
+            house,
+            "_draw_center_table",
+            side_effect=lambda target: draw_order.append("table"),
+        ), patch.object(
+            house,
+            "_draw_console",
+            side_effect=lambda target: draw_order.append("console"),
+        ):
+            house.draw_interior(
+                screen,
+                "day",
+                lambda target: draw_order.append("player"),
+                player_depth=450,
+            )
+
+        self.assertLess(draw_order.index("table"), draw_order.index("player"))
+        self.assertLess(draw_order.index("player"), draw_order.index("console"))
+
     def test_app_sleep_cancel_confirm_progress_and_monster_safety(self):
         with tempfile.TemporaryDirectory() as folder:
             save_root = Path(folder)
@@ -293,6 +609,7 @@ class HouseTests(unittest.TestCase):
                 "cancel_time": None,
                 "after_cancel_time": None,
                 "monster_calls": 0,
+                "calls_during_door": [],
                 "calls_during_sleep": [],
                 "confirmations": 0,
             }
@@ -327,34 +644,45 @@ class HouseTests(unittest.TestCase):
                 def tick(self, frame_rate):
                     if frame_rate != settings.FPS:
                         raise AssertionError("Unexpected application frame rate.")
-                    return 200
+                    return 16 if state["frame"] + 1 in (1, 16) else 200
 
             def next_events():
                 frame = state["frame"] + 1
                 state["frame"] = frame
                 active_player = players[-1] if players else None
                 if frame == 1 and active_player is not None:
+                    home = worlds[0].player_house
                     active_player.set_position(
-                        worlds[0].player_house.exterior_spawn
+                        (
+                            home.EXTERIOR_RECT.centerx
+                            - settings.PLAYER_WIDTH // 2,
+                            home.exterior_solid_rect.bottom
+                            + 4
+                            - settings.PLAYER_COLLISION_OFFSET[1],
+                        )
                     )
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
-                if frame == 2 and active_player is not None:
+                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_UP)]
+                if 2 <= frame <= 5:
+                    state["calls_during_door"].append(state["monster_calls"])
+                if frame == 2:
+                    return [pygame.event.Event(pygame.KEYUP, key=pygame.K_UP)]
+                if frame == 6 and active_player is not None:
                     active_player.set_position((200, 300))
-                    return [
-                        pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
-                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
-                    ]
-                if frame == 3:
                     state["daytime_sleep_denied"] = (
                         state["confirmations"] == 0
                     )
+                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+                if frame == 7 and active_player is not None:
                     cycles[0].total_game_seconds = 22 * 3600
                     active_player.set_position((200, 300))
                     return [
                         pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
                         pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
                     ]
-                if frame == 5:
+                if frame == 8:
+                    state["cancel_time"] = cycles[0].total_game_seconds
+                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]
+                if frame == 9 and active_player is not None:
                     state["after_cancel_time"] = cycles[0].total_game_seconds
                     active_player.set_position((200, 300))
                     return [
@@ -362,21 +690,33 @@ class HouseTests(unittest.TestCase):
                         pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
                         pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
                     ]
-                if frame == 4:
-                    state["cancel_time"] = cycles[0].total_game_seconds
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]
-                if frame == 6:
-                    return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)]
-                if 7 <= frame <= 10:
-                    state["calls_during_sleep"].append(state["monster_calls"])
-                if frame == 10 and active_player is not None:
-                    active_player.set_position(PlayerHouse.INTERIOR_SPAWN)
+                if frame == 10:
                     return [
-                        pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN),
                         pygame.event.Event(pygame.KEYUP, key=pygame.K_e),
-                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e),
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN),
                     ]
-                if frame == 11:
+                if 11 <= frame <= 14:
+                    state["calls_during_sleep"].append(state["monster_calls"])
+                if frame == 15 and active_player is not None:
+                    active_player.set_position((620, 400))
+                    return [pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN)]
+                if frame == 16 and active_player is not None:
+                    exit_threshold = worlds[0].player_house.interior_solids[3].top
+                    active_player.set_position(
+                        (
+                            620,
+                            exit_threshold
+                            - settings.PLAYER_COLLISION_OFFSET[1]
+                            - settings.PLAYER_COLLISION_HEIGHT
+                            - 4,
+                        )
+                    )
+                    return [
+                        pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN),
+                    ]
+                if frame == 17:
+                    return [pygame.event.Event(pygame.KEYUP, key=pygame.K_DOWN)]
+                if frame == 21:
                     state["exited_house"] = not worlds[0].player_house.inside
                     return [pygame.event.Event(pygame.QUIT)]
                 if frame == 0:
@@ -479,6 +819,8 @@ class HouseTests(unittest.TestCase):
             self.assertTrue(state["daytime_sleep_denied"])
             self.assertEqual(len(state["calls_during_sleep"]), 4)
             self.assertEqual(len(set(state["calls_during_sleep"])), 1)
+            self.assertEqual(len(state["calls_during_door"]), 4)
+            self.assertEqual(len(set(state["calls_during_door"])), 1)
             self.assertTrue(state["exited_house"])
             self.assertEqual(sessions[0].days_survived, 1)
             self.assertEqual(

@@ -329,3 +329,328 @@ Alternatively, set it to `"0"`. Restart the game after changing the environment.
 - The mouse editor is available only in the existing desktop testing mode and simulates one pointer; it does not verify Android multitouch.
 - Manually verify touch navigation into Settings → Mobile Controls, dragging each control, and persistence across a restart on the target Android build.
 - Android packaging, orientation enforcement, and actual Android-device compatibility remain unverified and out of scope.
+
+### 2026-12-08 — GitHub Copilot (model not reported)
+
+**Task:** Correct the oversized bed and table in the player-house interior.
+
+**Files changed:**
+- `game/house.py` — Reduced the bed and table footprints, artwork details, and matching collision geometry to better fit the player scale. Kept the bed interaction reachable from the existing approach point and positioned the lamp relative to the resized table.
+- `tests/test_house.py` — Added regression coverage for furniture-to-player proportions and collision geometry containment.
+- `AI_CONTEXT.md` — Recorded this handoff.
+
+**Validation:**
+- `python -m unittest tests.test_house` — 10 tests passed.
+- `python -m unittest tests.test_controls` — 10 tests passed.
+- `python -m unittest tests.test_controls.KeyboardBindingTests.test_settings_menu_capture_cancel_rebind_and_restore_defaults` — 1 test passed.
+- `git diff --check` — passed.
+- `python -m unittest discover -s tests -v` — Windows process exited with access-violation code `-1073741819` during `test_settings_menu_capture_cancel_rebind_and_restore_defaults`, after both application-smoke tests and 10 earlier controls tests passed. The affected controls test and entire controls file passed when run independently.
+- `python -m unittest tests.test_house tests.test_application_smoke` — Windows process exited with access-violation code `-1073741819` after the house tests; the two application-smoke tests had passed in the full-suite run before its crash.
+
+**Known state / follow-up:**
+- The full suite remains unverified because of a Pygame/SDL access violation under mixed test execution on Windows. The changed house tests pass independently; investigate test-order/native SDL cleanup separately if full-suite validation is needed.
+
+### 2026-12-08 — GitHub Copilot (model not reported)
+
+**Task:** Redesign the player-house interior using the supplied cozy beach-cabin image as visual guidance.
+
+**Files changed:**
+- `game/house.py` — Replaced the sparse room rendering with a detailed Pygame-drawn wooden cabin: plank walls and floors, curtains and windows, teal and cream rugs, a teal-covered bed, bedside and center lanterns, bookcase, storage chest, kitchen with stove and sink, center table and stool, console with framed coastal art, tropical plants, a nautical banner, and paired entrance lanterns. Added clipped warm light pools and night tinting. Added collision rectangles for large furniture while preserving the existing bed and exit interaction areas.
+- `game/app.py` — Passed the player draw callback and collision depth into the interior renderer so the player is composited behind or in front of furniture according to position.
+- `tests/test_house.py` — Extended checks for unobstructed access to both bed and exit and verified player/furniture render ordering; retained coverage for house entry, exit, sleep progression, and persistence.
+- `AI_CONTEXT.md` — Recorded this handoff.
+
+**Validation:**
+- `python -m unittest tests.test_house` — 11 tests passed, including enter/exit, bed access, sleep progression, save/load, and render depth.
+- `python -m unittest tests.test_application_smoke` — 2 tests passed.
+- `python -m unittest tests.test_controls` — 10 tests passed independently.
+- `python -m compileall -q game\house.py game\app.py tests\test_house.py` — passed.
+- `git diff --check` — passed.
+- Rendered and visually inspected day and night interior previews at the game resolution; preview files were temporary and are not project assets.
+- `python -m unittest discover -s tests` — Windows process exited with access-violation code `-1073741819` after 11 tests, before reaching the house tests. The controls suite passes when run independently; this is the same Pygame/SDL test-order issue noted in the preceding handoff.
+
+**Known state / follow-up:**
+- No save format, exterior-house, world-map, or sleep progression changes were made. Full discovery remains blocked by the Windows Pygame/SDL access violation; all directly relevant tests pass when run separately.
+
+### 2026-12-08 — Codex (GPT-6)
+
+**Task:** Prevent a stale cached Pygame font from hanging a second app run.
+
+**Files changed:**
+- `game/ui.py` — Added `clear_game_font_cache()` to release the module-level cached Pygame fonts.
+- `game/app.py` — Clear the cached fonts during shutdown before calling `pygame.quit()`.
+- `AI_CONTEXT.md` — Recorded this handoff and validation.
+
+**Validation:**
+- `python -m unittest tests.test_new_game.NewGameTests.test_confirm_resets_saved_progress_and_restart_stays_fresh` — 1 test passed.
+- `python -m unittest tests.test_new_game` — 3 tests passed.
+
+**Known state / follow-up:**
+- No save format or New Game reset behavior changed. No unresolved issues from this fix.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Polish the cottage interior while preserving room layout and gameplay geometry.
+
+**Files changed:**
+- `game/house.py` - Muted and staggered the floor boards, softened the woven rugs and furniture shadows, reduced plant and bookshelf clutter, simplified wall decor, and aligned the compact kitchen fronts. Reworked the center table as a small chart workspace. Daylight no longer uses lantern glows; dusk and night use phase-matched lantern glass, window color, and warm light pools.
+- `AI_CONTEXT.md` - Recorded this handoff and validation.
+
+**Validation:**
+- `python -m unittest tests.test_house` - 12 tests passed.
+- `python -m unittest tests.test_new_game` - 3 tests passed.
+- `git diff --check` - passed.
+- Rendered day, evening, and night interior previews to the system temporary folder and inspected them. No project assets were created.
+
+**Known state / follow-up:**
+- `ROOM_RECT`, `FLOOR_RECT`, `INTERIOR_BOUNDS`, collision rectangles, bed access, exit access, sleep flow, and depth sorting were left unchanged. No save, story, or Sand Snake code changed.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Make Sand Snake movement and animation follow its actual path.
+
+**Files changed:**
+- `game/sand_snake.py` - Smoothly turns the heading toward measured displacement after existing movement and obstacle-avoidance steps. Builds body segment positions from interpolated Catmull-Rom samples of `trail_points`, adds a speed-responsive side-to-side slither and reduced idle motion, and rotates the sprite so its head follows the smoothed heading. Target selection, movement speeds, collision checks, territory, attacks, and defeat handling remain unchanged.
+- `AI_CONTEXT.md` - Recorded this handoff and validation.
+
+**Validation:**
+- `python -m unittest tests.test_night.SandSnakeTests` - 8 tests passed.
+- `python -m unittest tests.test_application_smoke` - 2 tests passed.
+- `git diff --check` - passed.
+- Rendered and inspected temporary horizontal, vertical, and turning poses; no project assets were created.
+
+**Known state / follow-up:**
+- No save data or serialization changed. No unresolved issues were found in the focused tests or render checks.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Polish the environment and nighttime encounters, and add automatic cottage doorway transitions.
+
+**Files changed:**
+- `game/grass_field.py` - Replaced the evenly spaced bank decoration pass with seeded irregular details, changed grass texture marks to pixel clusters, added subtle wind movement, and gave trees, bushes, rocks, and flowers varied blocky silhouettes. Object placement, counts, dimensions, and collision footprints were not changed.
+- `game/shoreline.py` - Varied the foam clumps with small pixel bands and flecks while preserving coastline and water collision geometry.
+- `game/world.py` - Passed elapsed time into grass rendering and changed sand grains to small highlighted pixel clusters; world and terrain dimensions remain unchanged.
+- `game/night_monster.py` - Added a short non-state emergence ripple and grass-wisp effect. Reduced hidden cooldown ranges slightly while retaining territory checks, warning timing, chase speed, attack timing, and bonfire protection.
+- `game/sand_snake.py` - Added non-graphic sand flecks during emergence and modestly shortened cooldowns/increased the random warning chance with survival difficulty. The recently added trail-based slithering, obstacle movement, territory, attack timing, and save behavior remain intact.
+- `game/house.py` - Added directional doorway threshold checks and a safe doorstep spawn position without changing room dimensions or collision geometry.
+- `game/app.py` - Replaced cottage E entry/exit with fades triggered at doorway thresholds, added a short release lock to prevent immediate bounce-back, paused monster/NPC/wildlife updates during the transition, and retained E for the bed and other interactions.
+- `game/hud.py` - Reworded the cottage hint to describe walking through the doorway.
+- `tests/test_house.py` - Added threshold direction/safe-spawn coverage and extended the app-loop sleep test to exercise automatic entry and exit and confirm monster updates pause during transitions.
+- `AI_CONTEXT.md` - Appended this handoff entry without removing earlier history.
+
+**Validation:**
+- `python -m unittest tests.test_house` - 13 tests passed.
+- `python -m unittest tests.test_night.SandSnakeTests` - 8 tests passed.
+- `python -m unittest tests.test_night` - 19 tests passed.
+- `python -m unittest tests.test_application_smoke` - 2 tests passed.
+- `python -m unittest tests.test_marketplace` - 10 tests passed.
+- `python -m unittest tests.test_new_game` - 3 tests passed.
+- `git diff --check` - passed.
+- Rendered beach and grassland scenes at midday, dusk, and night using Pygame surfaces; inspected the previews from the system temporary directory. Terrain edges and nighttime visibility were present. No project image assets were created.
+
+**Known state / follow-up:**
+- No save formats, world dimensions, terrain boundaries, object placements, collision footprints, or bonfire-to-Sand-Snake behavior changed.
+- The render check used direct scene rendering rather than a full interactive playthrough. A manual gameplay pass should still confirm the door feel and monster pacing on the target machine.
+- No new audio code was needed; existing generated positional warning and Sand Snake emergence cues already cover both encounters.
+- Existing unrelated workspace changes and the untracked `Microsoft/` directory were left untouched.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Start the cottage pixel-art asset pipeline with an optional bed sprite.
+
+**Files changed:**
+- `game/asset_loader.py` - Added a small cached PNG loader rooted at `assets/`. It preserves PNG alpha, uses nearest-neighbor scaling through `pygame.transform.scale`, returns `None` for missing optional art, and exposes `clear_png_cache()`.
+- `game/house.py` - Added an optional bed sprite draw path at `assets/cottage/interior/furniture/bed.png`, sized 176 x 136 at screen position (235, 207). The contact shadow remains separate, and the existing procedural bed renderer is retained as the missing-asset fallback. Bed collision, interaction, and depth geometry are unchanged.
+- `assets/cottage/interior/` - Added the organized interior asset folders and readme guidance. The bed PNG has not been supplied or created.
+- `tests/test_asset_loader.py` - Added checks for RGBA transparency, nearest-neighbor scaling, caching, missing-file behavior, and path/size validation.
+- `tests/test_house.py` - Added a focused check for the bed sprite placement, fixed geometry, and procedural fallback.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior entries.
+
+**Validation:**
+- `python -m unittest tests.test_asset_loader` - 4 tests passed.
+- `python -m unittest tests.test_house` - 14 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- The bed artwork remains pending. Until the 176 x 136 transparent RGBA PNG is provided, the game continues to draw the procedural bed. No room dimensions, furniture collision rectangles, bed access, interaction areas, or depth sorting changed.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Integrate the supplied cottage bed PNG through the cached asset loader.
+
+**Files changed:**
+- `assets/cottage/interior/furniture/bed.png` - Added the supplied 176 x 136 transparent PNG at the path used by the existing bed sprite renderer.
+- `assets/cottage/interior/furniture/README.md` - Updated the bed note to record that the sprite is integrated and the procedural fallback remains available.
+- `tests/test_house.py` - Added a check that the real PNG loads and is drawn at the reserved bed sprite offset; retained coverage for the procedural fallback and fixed bed geometry.
+- `AI_CONTEXT.md` - Appended this follow-up without replacing prior history.
+
+**Validation:**
+- `python -m unittest tests.test_house` - 15 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- Bed placement, depth anchor, collision rectangle, interaction area, and procedural fallback are unchanged. No other furniture or gameplay systems were modified.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Continue the supplied pixel-art integration, improve outdoor terrain and water, and address dense-area rendering lag.
+
+**Files changed:**
+- `game/asset_loader.py` - Added cached path resolution, highlighted-pixel extraction for water details, and feathered terrain tile processing. PNG loading and nearest-neighbor scale results remain cached; optional-asset fallbacks remain available.
+- `game/house.py` - Integrated the supplied cottage furniture and decoration crops for the bookshelf, kitchen, storage, windows, wall art, rugs, plants, lanterns, and table/stool. Kept procedural fallbacks and existing room, collision, access, sleep, and depth geometry.
+- `game/grass_field.py` - Added softened grass tile overlays and subtle atlas-sprite sway for trees, bushes, and flowers.
+- `game/shoreline.py` - Added animated water-tile highlights and shoreline foam sprites over the existing water layers.
+- `game/river.py` - Added cached bridge scaling and restrained moving river highlights while preserving the bridge footprint and fallback.
+- `game/world.py` - Added sparse, jittered sand texture overlays; cached the zoomed pier; introduced spatially indexed static drawables, visible-object reuse across depth passes, direct cached atlas blits, and cached procedural fallback surfaces. Added a spatial collision candidate query while retaining the existing solid rectangles and their order. Simplified the palm contact shadow to an ellipse.
+- `game/app.py` - Supplies nearby solid rectangles to player movement based on the maximum step for the current frame; movement resolution remains unchanged.
+- `tests/test_asset_loader.py` - Covers highlight and feathered tile extraction, caching, and invalid arguments.
+- `tests/test_house.py` - Covers atlas furniture use, the existing layout geometry, and procedural fallback.
+- `tests/test_locations.py` - Covers collision-index results and existing world/atlas behavior.
+- `tests/test_controls.py` - Updated the cottage hint assertion to match the existing walk-through doorway prompt.
+- `AI_CONTEXT.md` - Appended this handoff entry without replacing prior history.
+
+The previously extracted 116 sprite crops from the supplied cottage and outdoor atlases were used; no new crop files were produced in this phase.
+
+**Validation:**
+- `python -m unittest tests.test_asset_loader tests.test_graphics tests.test_locations tests.test_house` - 38 tests passed.
+- `python -m unittest discover -s tests` - 154 tests passed.
+- `python -m compileall -q game tests` - passed.
+- `git diff --check` - passed.
+- Rendered and visually inspected temporary 1280 x 720 beach, river, field, and cottage previews. The beach tile overlay was thinned and rechecked after the first preview exposed visible square patches.
+- World-render benchmark (1280 x 720 surface; 24 warm-up and 160 measured frames; ground plus both depth passes): empty view improved from 5.856 ms mean / 170.8 render-only FPS to 6.989 ms / 143.1 FPS; dense view improved from 77.517 ms / 12.9 FPS to 12.857 ms / 77.8 FPS, with 14.844 ms p95 after the change. The dense camera showed 75 static objects. These figures measure world rendering passes, not the complete application loop.
+
+**Known state / follow-up:**
+- The dense render pass now fits within a 60 Hz frame budget in this direct-render benchmark. Full interactive gameplay FPS was not measured; movement, collision footprints, save data, and game progression were not changed.
+- The supplied `screenshots.pdf` could not be rendered in this environment because no PDF viewer/converter was available. The supplied sprite sheets and generated scene previews were reviewed instead.
+- The ocean still shows a mild repeating wave-tile motif, and the cottage keeps an open central walking area. A full interactive visual pass on the target machine remains useful.
+
+### 2026-12-08 - Codex (GPT-6)
+
+**Task:** Inspect and integrate the supplied cottage and outdoor pixel-art atlases in small batches.
+
+**Files changed:**
+- `assets/source_sheets/` - Preserved exact copies of both supplied 1536 x 1024 RGBA PNG atlases. Their SHA-256 hashes match the originals.
+- `tools/extract_pixel_art_atlases.py` - Added explicit crop names and source rectangles for 116 atlas sprites. Existing outputs are skipped rather than overwritten.
+- `assets/` - Added the requested cottage and environment folder structure, extracted PNG sprites, and asset/source-sheet guidance. Atlas source alpha is retained; the contact-sheet review found transparent backgrounds with only near-invisible alpha-1 fringe pixels. Some overlapping items are named and retained as reference groups.
+- `game/house.py` - Integrated the seafoam rug asset at the existing bed-rug area with nearest-neighbor scaling and the prior procedural rug as fallback.
+- `game/grass_field.py` - Added deterministic atlas variations for trees, bushes, field rocks, and flowers, plus a few grass clump accents. Existing object positions and collision data remain unchanged, with procedural fallback retained.
+- `game/world.py` - Integrated atlas sprites for palms, rocks, chairs, driftwood, plants, fences, signs, and the fixed coastal dock. The dock uses a rotated bridge sprite; its rowboat animation remains procedural.
+- `game/river.py` - Integrated the rotated arch bridge sprite inside the existing bridge rectangle, retaining the procedural bridge fallback.
+- `tests/test_house.py` and `tests/test_locations.py` - Added coverage for the cottage rug, outdoor sprite rendering, unchanged object/bridge geometry, and procedural fallbacks.
+- `AI_CONTEXT.md` - Appended this entry without replacing prior history.
+
+**Validation:**
+- `python tools\extract_pixel_art_atlases.py` - Extracted 0 new crops on the repeat run; 116 existing atlas crops were left untouched.
+- `python -m unittest tests.test_house` - 16 tests passed.
+- `python -m unittest tests.test_locations` - 10 tests passed.
+- `python -m unittest tests.test_asset_loader` - 4 tests passed.
+- `python -m unittest tests.test_application_smoke` - 2 tests passed.
+- `python -m unittest tests.test_marketplace` - 10 tests passed.
+- `git diff --check` - passed.
+- Rendered and inspected temporary cottage, grassland, river-bridge, and dock previews.
+
+**Known state / follow-up:**
+- Terrain and water tile crops are preserved but not yet used in rendering. They need a clipped, non-repeating treatment that respects the existing animated shoreline, river, and terrain edges. No room/world dimensions, object placements, collision rectangles, camera behavior, save data, or progression changed.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Add a persisted starter-equipment handoff to the New Game opening.
+
+**Files changed:**
+- `game/upgrades.py` - Added detector and shovel ownership state, save/load support, grant/query helpers, and New Game reset behavior. Existing version-1 upgrade saves without ownership data retain both tools.
+- `game/app.py` - New Game locks detector and shovel use until the opening note is completed, then grants and saves the starter kit and displays a pickup message.
+- `tests/test_new_game.py` - Covered locked equipment after reset, grant/persistence after the opening note, and legacy-save compatibility.
+- `DEVELOPMENT_PROGRESS.md` - Marked the starter-equipment handoff complete and updated phase progress and validation notes.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior history.
+
+**Validation:**
+- `python -m unittest tests.test_new_game tests.test_watch tests.test_application_smoke` - 13 tests passed.
+- `python -m unittest discover -s tests` - 156 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- The physical starter kit and interaction are implemented in the follow-up handoff below. Durability and repair remain unimplemented. An interactive desktop playthrough was not performed.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Make the detector and shovel a physical cottage pickup.
+
+**Files changed:**
+- `game/house.py` - Added an accessible starter-kit location and interaction area, a procedural detector/shovel kit drawing, and optional kit rendering in the depth-sorted cottage interior.
+- `game/app.py` - The opening note points to the kit; the configured Interact action collects it, grants both tools, and shows pickup feedback. Tools remain unavailable before collection.
+- `game/upgrades.py` - Persisted whether the kit remains available and added a one-time atomic collection method. New Game resets both tools to unowned with the kit available; legacy saves continue to own both tools.
+- `tests/test_house.py` - Covered the kit's reachability from the cottage spawn and its optional draw path.
+- `tests/test_new_game.py` - Covered collecting the kit through the app loop and persistence of an uncollected kit across reloads.
+- `DEVELOPMENT_PROGRESS.md` - Recorded completion, validation, and updated Phase 2/3 estimates.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior history.
+
+**Validation:**
+- `python -m unittest tests.test_house` - 19 tests passed.
+- `python -m unittest discover -s tests` - 158 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- The kit is procedurally drawn. Durability and repair remain unimplemented. The app flow was covered with headless events; no manual desktop playthrough was performed.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Add persisted shovel durability and repair at the upgrade shop.
+
+**Files changed:**
+- `game/upgrades.py` - Added tier-based shovel use limits, persisted durability, one-use consumption, repair pricing based on tier and missing uses, repair transactions, and safe full-condition defaults for older saves. Buying a shovel upgrade increases its maximum uses and restores it.
+- `game/app.py` - Charges one use after a successful excavation, blocks digging with an unowned or broken shovel, warns at low condition, and connects the upgrade shop's repair button and R shortcut.
+- `game/hud.py` - Displays shovel uses and condition warning color in the gameplay HUD and upgrade shop; added a separate repair button.
+- `tests/test_equipment.py` - Added checks for use persistence, broken-state blocking, repair pricing/restore, upgrade capacity, legacy-save defaults, and shop rendering/layout.
+- `DEVELOPMENT_PROGRESS.md` - Marked shovel durability/repair complete, left the overall equipment durability system in progress, and recorded validation.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior history.
+
+**Validation:**
+- `python -m unittest tests.test_equipment tests.test_marketplace tests.test_controls tests.test_application_smoke` - 27 tests passed.
+- `python -m unittest discover -s tests` - 163 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- Detector durability is still pending because the detector currently scans passively and has no discrete completed-scan action to charge. The shovel currently has four upgrade levels; the planned fifth tier remains future work. No manual desktop playthrough was performed.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Apply targeted visual polish to the cottage, river bridge, beach deck, sand texture, fire, and nighttime lighting.
+
+**Files changed:**
+- `game/house.py` - Enlarged the bed sprite from 176 x 136 to 202 x 154 and adjusted its visible rectangle, solid collision footprint, and approach interaction area together. The enlarged bed remains blocked while retaining a reachable approach; player size, other furniture, depth sorting, and sleep interaction are unchanged.
+- `game/river.py` - Replaced the rotated bridge crop with the supplied wooden bridge asset, trimmed to its nontransparent bounds, and scaled to the existing bridge footprint. The collision and traversal geometry remain unchanged; the procedural bridge remains the missing-asset fallback.
+- `game/world.py` - Kept sand tile placement derived from world coordinates, reduced tile opacity from 72/100 to 22/30, and softened the feather from 12 to 32 pixels to reduce visible square patches. Turned the coastal deck to the bridge sprite's natural horizontal orientation, retained its center location, replaced the block shadow with an oval water shadow, and placed a small cached rowboat sprite beside it. Existing object/collision behavior remains unchanged.
+- `game/bonfire.py` - Uses the cached pixel-art campfire sprite, adds restrained animated flame and embers, caches zoomed sprites and flickering glow surfaces, and retains a procedural fallback and unlit look.
+- `game/day_night.py` - Softened the world terrain tint boundaries and made the flashlight beam a cached, facing-direction cone with a smaller nearby light pool and a softer falloff.
+- `game/app.py` - Applies the warm bonfire glow above the nighttime grade so it remains visible.
+- `assets/source_sheets/pixel_art_wooden_bridge_asset.png` - Preserved the supplied bridge source image.
+- `assets/environment/structures/bridge_supplied.png` - Added an alpha-trimmed crop from the provided bridge asset.
+- `assets/environment/structures/rowboat.png` - Added a small project-authored pixel-art rowboat.
+- `assets/environment/README.md` - Documented the supplied and project-authored structure art.
+- `tests/test_house.py`, `tests/test_locations.py`, and `tests/test_night.py` - Updated bed layout checks and added sand camera-stability, dock sizing, and directional light-mask coverage.
+- `AI_CONTEXT.md` - Appended this dated handoff without replacing prior history.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest discover -s tests` - 165 tests passed.
+- `git diff --check` - passed.
+- Rendered and inspected temporary cottage, river crossing, and shoreline/dock scenes, including day and night lighting. The enlarged bed has a clear walk-up area; the supplied bridge spans the riverbanks; the boat sits beside the shoreline deck; softened sand texture no longer shows the earlier strong rectangular patches.
+- World-render benchmark at 1280 x 720, 24 warm-up and 160 measured frames: empty view 5.912 ms mean / 6.616 ms p95; dense view with 66 visible static drawables 8.583 ms mean / 10.150 ms p95. This is render-only (ground plus both depth passes), not full application FPS. The prior recorded dense render was 12.857 ms mean with 75 visible objects; the scene counts differ, so the figures are indicative rather than a controlled before/after comparison.
+
+**Known state / follow-up:**
+- Save data, save formats, treasure, shops, story, collection progression, and gameplay geometry were not changed. The PDF's full page renders were not available in this environment; the pasted issue list and the separately attached bridge image were used as supplied references. A manual interactive playthrough on the target machine remains useful.
+
+### 2026-12-09 - Codex (GPT-6)
+
+**Task:** Publish the staged pixel-art asset integration and related game updates to `origin/main`.
+
+**Files changed:**
+- Staged work includes `DEVELOPMENT_PROGRESS.md`, the `assets/` pixel-art collections and documentation, `game/` asset loading and rendering updates, `tests/` updates, and the atlas extraction utility under `tools/`.
+- `AI_CONTEXT.md` - Recorded this handoff before publication.
+- Excluded the staged `Microsoft/Windows/PowerShell/ModuleAnalysisCache` machine-generated cache from publication; the local file is retained.
+
+**Validation:**
+- Reviewed the staged file list and commit status. No tests were run for this push task.
+
+**Known state / follow-up:**
+- Commit and push are pending Git write/network permission.

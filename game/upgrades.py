@@ -1,6 +1,7 @@
 """Upgrade definitions and saved player progression."""
 
 import json
+from math import ceil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +75,8 @@ UPGRADE_CATALOG = {
     ),
 }
 
+SHOVEL_USES_BY_LEVEL = {1: 25, 2: 35, 3: 45, 4: 60}
+
 
 class UpgradeManager:
     """Track coins, upgrades, and a saved backpack between game sessions."""
@@ -87,6 +90,11 @@ class UpgradeManager:
         )
         self.coins = 0
         self.levels = {key: 1 for key in UPGRADE_CATALOG}
+        self.shovel_durability = SHOVEL_USES_BY_LEVEL[1]
+        # Existing saves and ordinary Continue sessions retain their tools.
+        # A confirmed New Game resets these to false for the opening handoff.
+        self.equipment = {"detector": True, "shovel": True}
+        self.starter_kit_available = False
         self.carried_treasures: list[CarriedTreasure] = []
         self.collection_discoveries_synced = False
         self._load()
@@ -94,6 +102,64 @@ class UpgradeManager:
     def current_upgrade(self, key):
         """Return the active level for an upgrade category."""
         return UPGRADE_CATALOG[key].levels[self.levels[key] - 1]
+
+    @property
+    def max_shovel_durability(self):
+        return SHOVEL_USES_BY_LEVEL[self.levels["shovel"]]
+
+    @property
+    def shovel_repair_cost(self):
+        missing_uses = self.max_shovel_durability - self.shovel_durability
+        if missing_uses <= 0:
+            return 0
+        return ceil(missing_uses * self.levels["shovel"] / 2)
+
+    def use_shovel(self):
+        """Spend one shovel use on a completed excavation."""
+        if not self.owns_equipment("shovel") or self.shovel_durability <= 0:
+            return False
+        self.shovel_durability -= 1
+        self.save()
+        return True
+
+    def repair_shovel(self):
+        """Repair a worn shovel if owned and the wallet covers the cost."""
+        cost = self.shovel_repair_cost
+        if (
+            not self.owns_equipment("shovel")
+            or cost <= 0
+            or self.coins < cost
+        ):
+            return False
+        self.coins -= cost
+        self.shovel_durability = self.max_shovel_durability
+        self.save()
+        return True
+
+    def owns_equipment(self, key):
+        """Return whether the player has unlocked a gameplay tool."""
+        if key not in self.equipment:
+            raise KeyError(key)
+        return self.equipment[key]
+
+    def grant_equipment(self, key):
+        """Unlock and persist a gameplay tool, returning whether it was new."""
+        if key not in self.equipment:
+            raise KeyError(key)
+        if self.equipment[key]:
+            return False
+        self.equipment[key] = True
+        self.save()
+        return True
+
+    def collect_starter_kit(self):
+        """Collect the cottage kit once and persist both tool unlocks."""
+        if not self.starter_kit_available:
+            return False
+        self.equipment.update(detector=True, shovel=True)
+        self.starter_kit_available = False
+        self.save()
+        return True
 
     def next_upgrade(self, key):
         """Return the next level, or None when the upgrade is maxed out."""
@@ -206,6 +272,8 @@ class UpgradeManager:
 
         self.coins -= next_level.price
         self.levels[key] = next_level.level
+        if key == "shovel":
+            self.shovel_durability = self.max_shovel_durability
         self.save()
         return True
 
@@ -213,6 +281,9 @@ class UpgradeManager:
         """Restore starting currency, equipment levels, and backpack."""
         self.coins = 0
         self.levels = {key: 1 for key in UPGRADE_CATALOG}
+        self.shovel_durability = SHOVEL_USES_BY_LEVEL[1]
+        self.equipment = {"detector": False, "shovel": False}
+        self.starter_kit_available = True
         self.carried_treasures = []
         self.collection_discoveries_synced = False
         self.save()
@@ -223,6 +294,9 @@ class UpgradeManager:
             "version": 1,
             "coins": self.coins,
             "levels": self.levels,
+            "shovel_durability": self.shovel_durability,
+            "equipment": self.equipment,
+            "starter_kit_available": self.starter_kit_available,
             "collection_discoveries_synced": (
                 self.collection_discoveries_synced
             ),
@@ -262,6 +336,28 @@ class UpgradeManager:
             raise ValueError("The upgrades save file has an invalid format.")
 
         saved_levels = save_data["levels"]
+        saved_equipment = save_data.get("equipment")
+        if saved_equipment is not None:
+            if (
+                not isinstance(saved_equipment, dict)
+                or set(saved_equipment) != set(self.equipment)
+                or any(
+                    type(owned) is not bool
+                    for owned in saved_equipment.values()
+                )
+            ):
+                raise ValueError(
+                    "The upgrades save file has invalid equipment data."
+                )
+            self.equipment.update(saved_equipment)
+        saved_kit_available = save_data.get("starter_kit_available")
+        if saved_kit_available is None:
+            saved_kit_available = not all(self.equipment.values())
+        if type(saved_kit_available) is not bool:
+            raise ValueError(
+                "The upgrades save file has invalid starter kit data."
+            )
+        self.starter_kit_available = saved_kit_available
         discoveries_synced = save_data.get(
             "collection_discoveries_synced",
             False,
@@ -312,6 +408,19 @@ class UpgradeManager:
 
         self.coins = save_data["coins"]
         self.levels.update(saved_levels)
+        saved_shovel_durability = save_data.get(
+            "shovel_durability",
+            self.max_shovel_durability,
+        )
+        if (
+            type(saved_shovel_durability) is not int
+            or saved_shovel_durability < 0
+            or saved_shovel_durability > self.max_shovel_durability
+        ):
+            raise ValueError(
+                "The upgrades save file has invalid shovel durability."
+            )
+        self.shovel_durability = saved_shovel_durability
         self.collection_discoveries_synced = discoveries_synced
         capacity = int(self.current_upgrade("backpack").value)
         if len(self.carried_treasures) > capacity:

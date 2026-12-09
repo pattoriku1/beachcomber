@@ -259,7 +259,10 @@ class KeyboardBindingTests(unittest.TestCase):
             nearby_house=True,
             key_bindings=manager.key_bindings,
         )
-        self.assertIn("Q: Enter your beach cottage", recording_font.rendered)
+        self.assertIn(
+            "Walk through the doorway to enter your beach cottage",
+            recording_font.rendered,
+        )
 
         dialogue = SimpleNamespace(
             speaker="Guide",

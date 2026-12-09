@@ -10,6 +10,23 @@ from game.difficulty import difficulty_scale
 from game.ui import get_scratch_surface
 
 
+def _ellipse_points(center, tangent, radius_x, radius_y):
+    normal = pygame.Vector2(-tangent.y, tangent.x)
+    points = []
+    for step in range(12):
+        angle = math.tau * step / 12
+        point = (
+            center[0]
+            + tangent.x * math.cos(angle) * radius_x
+            + normal.x * math.sin(angle) * radius_y,
+            center[1]
+            + tangent.y * math.cos(angle) * radius_x
+            + normal.y * math.sin(angle) * radius_y,
+        )
+        points.append((round(point[0]), round(point[1])))
+    return points
+
+
 class SandSnake:
     """Burrow, leave readable trails, emerge, and hunt on the main beach."""
 
@@ -43,6 +60,9 @@ class SandSnake:
         self.cooldown = 0.0
         self.elapsed = 0.0
         self.facing_left = False
+        self.heading = pygame.Vector2(1, 0)
+        self._movement_speed = 0.0
+        self._slither_phase = 0.0
         self.moving = False
         self.trail_points = []
         self._night_active = False
@@ -90,6 +110,8 @@ class SandSnake:
         self.safe_areas = tuple(safe_areas)
         self.elapsed += delta_time
         self.moving = False
+        self._movement_speed = 0.0
+        self._slither_phase += delta_time * 0.55
 
         if not is_night:
             self.dismiss()
@@ -98,7 +120,7 @@ class SandSnake:
         if not self._night_active:
             self._night_active = True
             self.state = "buried"
-            self.cooldown = self.random.uniform(3.0, 6.0) * (1 - 0.4 * scale)
+            self.cooldown = self.random.uniform(2.5, 5.5) * (1 - 0.4 * scale)
             self.trail_points.clear()
 
         player_position = pygame.Vector2(player_rect.center)
@@ -140,7 +162,7 @@ class SandSnake:
             distance = player_position.distance_to(self.collision_rect.center)
             if distance <= self.CHASE_RANGE + 60 * scale:
                 self._begin_warning(leads_to_emergence=True)
-            elif self.random.random() < delta_time * (0.025 + 0.035 * scale):
+            elif self.random.random() < delta_time * (0.03 + 0.045 * scale):
                 self._begin_warning(leads_to_emergence=True)
 
         elif self.state == "warning":
@@ -182,7 +204,7 @@ class SandSnake:
                 self.state_timer -= delta_time
                 if self.state_timer <= 0:
                     self.state = "buried"
-                    self.cooldown = self.random.uniform(13.0, 21.0) * (
+                    self.cooldown = self.random.uniform(11.0, 19.0) * (
                         1 - 0.55 * scale
                     )
 
@@ -233,7 +255,7 @@ class SandSnake:
             self.state_timer -= delta_time
             if self.state_timer <= 0:
                 self.state = "buried"
-                self.cooldown = self.random.uniform(14.0, 24.0) * (
+                self.cooldown = self.random.uniform(12.0, 22.0) * (
                     1 - 0.55 * scale
                 )
                 self.trail_points.clear()
@@ -251,7 +273,7 @@ class SandSnake:
                     player_position.y + math.sin(angle) * distance,
                 )
                 self.head_position.update(candidate)
-                self.facing_left = candidate.x > player_position.x
+                self._set_heading(player_position - candidate)
                 self._sync_rects()
                 if self._position_is_clear(self.collision_rect):
                     clear_candidates.append(candidate)
@@ -262,7 +284,7 @@ class SandSnake:
                 key=lambda point: point.distance_to(player_position),
             )
             self.head_position.update(candidate)
-            self.facing_left = candidate.x > player_position.x
+            self._set_heading(player_position - candidate)
             self._sync_rects()
             self._record_trail(force=True)
             self._choose_wander_target()
@@ -272,7 +294,7 @@ class SandSnake:
             self.territory.centerx,
             max(self.territory.top + 20, min(player_position.y, self.territory.bottom - 20)),
         )
-        self.facing_left = self.head_position.x > player_position.x
+        self._set_heading(player_position - self.head_position)
         self._sync_rects()
         if not self._position_is_clear(self.collision_rect):
             self.cooldown = 2.0
@@ -322,11 +344,12 @@ class SandSnake:
         distance = difference.length()
         if distance <= 1 or delta_time <= 0:
             self.moving = False
+            self._movement_speed = 0.0
             self._avoidance_direction = 0
             return
 
+        start_position = self.head_position.copy()
         movement_budget = min(speed * delta_time, distance)
-        self.facing_left = difference.x < 0
         self.moving = False
         while movement_budget > 0.01:
             difference = pygame.Vector2(target) - pygame.Vector2(
@@ -380,7 +403,33 @@ class SandSnake:
                     self.moving = True
 
             movement_budget -= step_length
+        displacement = self.head_position - start_position
+        self._track_actual_displacement(displacement, delta_time)
         self._record_trail()
+
+    def _set_heading(self, direction):
+        direction = pygame.Vector2(direction)
+        if direction.length_squared() <= 1e-6:
+            return
+        self.heading = direction.normalize()
+        self.facing_left = self.heading.x < 0
+
+    def _track_actual_displacement(self, displacement, delta_time):
+        distance = displacement.length()
+        if distance <= 1e-3 or delta_time <= 0:
+            self._movement_speed = 0.0
+            return
+
+        target_heading = displacement / distance
+        turn_angle = self.heading.angle_to(target_heading)
+        max_turn = math.degrees(7.0 * delta_time)
+        turn_angle = max(-max_turn, min(max_turn, turn_angle))
+        self.heading.rotate_ip(turn_angle)
+        self.heading.normalize_ip()
+        self.facing_left = self.heading.x < 0
+        self._movement_speed = distance / delta_time
+        self.moving = True
+        self._slither_phase += distance * 0.03
 
     def _candidate_after(self, movement):
         candidate = self.collision_rect.copy()
@@ -462,6 +511,43 @@ class SandSnake:
             self.trail_points.append(current)
             self.trail_points = self.trail_points[-30:]
 
+    def _trail_point_at_distance(self, distance):
+        """Sample the body path at a distance behind its forward head anchor."""
+        head_anchor = self.head_position + self.heading * 60
+        points = [head_anchor, self.head_position.copy()]
+        for trail_point in reversed(self.trail_points):
+            point = pygame.Vector2(trail_point)
+            if points[-1].distance_squared_to(point) > 0.25:
+                points.append(point)
+
+        remaining = max(0.0, float(distance))
+        for index, (start, end) in enumerate(zip(points, points[1:])):
+            segment_length = start.distance_to(end)
+            if segment_length <= 1e-4:
+                continue
+            if remaining <= segment_length:
+                amount = remaining / segment_length
+                previous = (
+                    points[index - 1]
+                    if index > 0
+                    else start - (end - start)
+                )
+                following = (
+                    points[index + 2]
+                    if index + 2 < len(points)
+                    else end + (end - start)
+                )
+                amount_squared = amount * amount
+                amount_cubed = amount_squared * amount
+                return (
+                    start * 2
+                    + (end - previous) * amount
+                    + (previous * 2 - start * 5 + end * 4 - following) * amount_squared
+                    + (-previous + start * 3 - end * 3 + following) * amount_cubed
+                ) * 0.5
+            remaining -= segment_length
+        return points[-1] - self.heading * remaining
+
     def draw_trail(self, screen, camera):
         """Draw a low-contrast moving sand disturbance above the ground."""
         if not self.underground or not self.trail_points:
@@ -502,9 +588,14 @@ class SandSnake:
             return
 
         width = self.SIZE[0]
-        sprite = get_scratch_surface(self.SIZE)
+        sprite_size = (width + 64, self.SIZE[1] + 84)
+        sprite = get_scratch_surface(sprite_size)
         sprite.set_alpha(255)
-        bob = round(math.sin(self.elapsed * 3.8) * 2)
+        speed_factor = min(1.0, self._movement_speed / 190.0)
+        bob = round(
+            math.sin(self.elapsed * 3.8) * 1.8 * speed_factor
+            + math.sin(self.elapsed * 1.25) * 0.65
+        )
         attack_progress = (
             1 - self.attack_timer / self.ATTACK_SECONDS
             if self.attack_active
@@ -513,48 +604,76 @@ class SandSnake:
         attack_reach = round(math.sin(attack_progress * math.pi) * 14)
         eating = self.state == "eating"
         chew_bob = round(math.sin(self.elapsed * 24) * 3) if eating else 0
-        head_x = (28 if self.facing_left else width - 28) + (
-            -attack_reach if self.facing_left else attack_reach
-        )
-        body_direction = 1 if self.facing_left else -1
-        body_center_y = 40 + bob + chew_bob
+        sprite_center_x = sprite_size[0] // 2
+        head_x = sprite_center_x + 60 + attack_reach
+        body_center_y = sprite_size[1] // 2 + bob + chew_bob
+        heading_side = pygame.Vector2(-self.heading.y, self.heading.x)
+        motion_amount = 0.18 if speed_factor <= 0 else 0.35 + speed_factor * 0.65
+        body_segments = []
 
         # Ground shadow beneath the coiling body
         for index in range(11, -1, -1):
-            wave_phase = self.elapsed * 5.2 - index * 0.62
-            coil_compress = abs(math.cos(wave_phase)) * 2.2
-            segment_x = round(head_x + body_direction * (21 + index * 9.5 - coil_compress))
-            segment_y = round(
-                body_center_y + math.sin(wave_phase) * (4.5 + index * 0.42)
+            distance = 21 + index * 9.5
+            path_position = self._trail_point_at_distance(distance)
+            path_front = self._trail_point_at_distance(max(0, distance - 4))
+            path_back = self._trail_point_at_distance(distance + 4)
+            path_tangent = path_front - path_back
+            if path_tangent.length_squared() <= 1e-6:
+                path_tangent = self.heading.copy()
+            else:
+                path_tangent.normalize_ip()
+            path_side = pygame.Vector2(-path_tangent.y, path_tangent.x)
+            slither_amplitude = (3 + index * 0.24) * motion_amount
+            slither = math.sin(self._slither_phase - distance * 0.065) * slither_amplitude
+            path_position += path_side * slither
+            relative = path_position - self.head_position
+            center = (
+                round(sprite_center_x + relative.dot(self.heading)),
+                round(body_center_y + relative.dot(heading_side)),
             )
+            local_tangent = pygame.Vector2(
+                path_tangent.dot(self.heading),
+                path_tangent.dot(heading_side),
+            )
+            if local_tangent.length_squared() <= 1e-6:
+                local_tangent.update(1, 0)
+            else:
+                local_tangent.normalize_ip()
             radius_x = max(3, round(11 - index * 0.58))
             radius_y = max(3, round(9 - index * 0.38))
-            pygame.draw.ellipse(
+            body_segments.append(
+                (
+                    index,
+                    center,
+                    local_tangent,
+                    radius_x,
+                    radius_y,
+                )
+            )
+            shadow_center = (center[0], center[1] + radius_y - 2)
+            pygame.draw.polygon(
                 sprite,
                 (15, 13, 12, 90),
-                (segment_x - radius_x, segment_y + radius_y - 2, radius_x * 2, max(3, radius_y)),
+                _ellipse_points(
+                    shadow_center,
+                    local_tangent,
+                    radius_x,
+                    max(2, radius_y // 2),
+                ),
             )
 
         # Undulating armored segments with jagged dorsal spines
-        for index in range(11, -1, -1):
-            progress = index / 11
-            wave_phase = self.elapsed * 5.2 - index * 0.62
-            coil_compress = abs(math.cos(wave_phase)) * 2.2
-            segment_x = round(head_x + body_direction * (21 + index * 9.5 - coil_compress))
-            segment_y = round(
-                body_center_y + math.sin(wave_phase) * (4.5 + index * 0.42)
-            )
-            radius_x = max(3, round(11 - index * 0.58))
-            radius_y = max(3, round(9 - index * 0.38))
+        for index, center, tangent, radius_x, radius_y in body_segments:
+            normal = pygame.Vector2(-tangent.y, tangent.x)
             # Dark scale outline
-            pygame.draw.ellipse(
+            pygame.draw.polygon(
                 sprite,
                 (34, 27, 22, 255),
-                (
-                    segment_x - radius_x - 1,
-                    segment_y - radius_y - 1,
-                    (radius_x + 1) * 2,
-                    (radius_y + 1) * 2,
+                _ellipse_points(
+                    center,
+                    tangent,
+                    radius_x + 1,
+                    radius_y + 1,
                 ),
             )
             body_color = (
@@ -562,33 +681,37 @@ class SandSnake:
                 if index % 2
                 else (108, 82, 54, 255)
             )
-            pygame.draw.ellipse(
+            pygame.draw.polygon(
                 sprite,
                 body_color,
-                (
-                    segment_x - radius_x,
-                    segment_y - radius_y,
-                    radius_x * 2,
-                    radius_y * 2,
+                _ellipse_points(
+                    center,
+                    tangent,
+                    radius_x,
+                    radius_y,
                 ),
             )
             # Dorsal spine ridge
             if index < 10:
                 spine_h = max(2, round(5 - index * 0.3))
+                ridge_base = pygame.Vector2(center) - normal * (radius_y * 0.45)
+                ridge_tip = pygame.Vector2(center) - normal * (radius_y + spine_h)
                 pygame.draw.polygon(
                     sprite,
                     (46, 36, 29, 255),
                     (
-                        (segment_x - 3, segment_y - radius_y + 2),
-                        (segment_x, segment_y - radius_y - spine_h),
-                        (segment_x + 3, segment_y - radius_y + 2),
+                        tuple(round(value) for value in ridge_base - tangent * 3),
+                        tuple(round(value) for value in ridge_tip),
+                        tuple(round(value) for value in ridge_base + tangent * 3),
                     ),
                 )
+            highlight_start = pygame.Vector2(center) - tangent * (radius_x * 0.45)
+            highlight_end = pygame.Vector2(center) + tangent * (radius_x * 0.45)
             pygame.draw.line(
                 sprite,
                 (162, 127, 79, 235),
-                (segment_x - radius_x // 2, segment_y - 2),
-                (segment_x + radius_x // 2, segment_y - 2),
+                tuple(round(value) for value in highlight_start - normal * 2),
+                tuple(round(value) for value in highlight_end - normal * 2),
                 2,
             )
 
@@ -596,19 +719,19 @@ class SandSnake:
         head_rect = pygame.Rect(head_x - 19, body_center_y - 16, 38, 28)
         pygame.draw.ellipse(sprite, (28, 23, 20, 255), head_rect.inflate(2, 2))
         pygame.draw.ellipse(sprite, (54, 45, 38, 255), head_rect)
-        snout_x = head_rect.left - 7 if self.facing_left else head_rect.right + 1
+        snout_x = head_rect.right + 1
         pygame.draw.polygon(
             sprite,
             (74, 52, 42, 255),
             (
-                (head_rect.left + 4, head_rect.y + 5),
+                (head_rect.right - 5, head_rect.y + 5),
                 (snout_x, head_rect.y + 13),
-                (head_rect.left + 5, head_rect.bottom - 3),
+                (head_rect.right - 5, head_rect.bottom - 3),
             ),
         )
         # Flickering forked tongue
         if math.sin(self.elapsed * 14) > 0.25:
-            tongue_dir = -1 if self.facing_left else 1
+            tongue_dir = 1
             tongue_start = (snout_x, head_rect.y + 14)
             tongue_mid = (snout_x + tongue_dir * 7, head_rect.y + 15)
             pygame.draw.line(sprite, (196, 54, 62), tongue_start, tongue_mid, 1)
@@ -628,7 +751,7 @@ class SandSnake:
             )
 
         # Glowing slit eye
-        eye_x = head_x - 7 if self.facing_left else head_x + 7
+        eye_x = head_x + 7
         eye_y = body_center_y - 7
         pygame.draw.circle(sprite, (186, 46, 26, 130), (eye_x, eye_y), 8)
         pygame.draw.ellipse(sprite, (255, 132, 48, 255), (eye_x - 3, eye_y - 2, 6, 5))
@@ -670,15 +793,45 @@ class SandSnake:
                 ((fang_x, head_rect.bottom - 8), (fang_x + 3, head_rect.bottom - 8), (fang_x + 2, head_rect.bottom - 2)),
             )
 
+        render_alpha = 255
         if self.state == "emerging":
             progress = 1 - max(0, self.state_timer) / self.EMERGE_SECONDS
-            sprite.set_alpha(round(255 * min(1.0, progress * 1.8 + 0.12)))
+            render_alpha = round(255 * min(1.0, progress * 1.8 + 0.12))
         elif self.state == "retreating":
-            sprite.set_alpha(round(255 * max(0, self.state_timer / 0.65)))
+            render_alpha = round(255 * max(0, self.state_timer / 0.65))
+
+        rotation = -math.degrees(math.atan2(self.heading.y, self.heading.x))
+        sprite = pygame.transform.rotate(sprite, rotation)
         target_rect = camera.apply(self.rect)
-        if target_rect.size != sprite.get_size():
-            sprite = pygame.transform.scale(sprite, target_rect.size)
+        render_size = (
+            max(1, round(sprite.get_width() * camera.zoom)),
+            max(1, round(sprite.get_height() * camera.zoom)),
+        )
+        if render_size != sprite.get_size():
+            sprite = pygame.transform.scale(sprite, render_size)
+        sprite.set_alpha(render_alpha)
+        target_rect = sprite.get_rect(center=target_rect.center)
         screen.blit(sprite, target_rect)
+        if self.state == "emerging":
+            progress = 1 - max(0, self.state_timer) / self.EMERGE_SECONDS
+            center = (
+                round((self.head_position.x - camera.offset.x) * camera.zoom),
+                round((self.head_position.y - camera.offset.y) * camera.zoom),
+            )
+            for index in range(7):
+                angle = index * math.tau / 7 + self.elapsed * 1.7
+                radius = (10 + progress * 19) * camera.zoom
+                fleck = pygame.Rect(
+                    round(center[0] + math.cos(angle) * radius),
+                    round(center[1] + math.sin(angle) * radius * 0.34),
+                    max(2, round((2 + index % 3) * camera.zoom)),
+                    max(1, round(2 * camera.zoom)),
+                )
+                pygame.draw.rect(
+                    screen,
+                    (150, 111, 67) if index % 2 else (196, 154, 98),
+                    fleck,
+                )
 
     def draw_warning(self, screen, font):
         if not self.alert:

@@ -42,6 +42,7 @@ class NightMonster:
         self.state_timer = 0.0
         self.visible_timer = 0.0
         self.cooldown = 0.0
+        self.emergence_timer = 0.0
         self.elapsed = 0.0
         self.facing_left = False
         self.moving = False
@@ -93,6 +94,7 @@ class NightMonster:
         self.protected_areas = tuple(protected_areas)
         self.safe_areas = tuple(safe_areas)
         self.elapsed += delta_time
+        self.emergence_timer = max(0.0, self.emergence_timer - delta_time)
         self.moving = False
 
         if not is_night:
@@ -107,7 +109,7 @@ class NightMonster:
         if not self._night_active:
             self._night_active = True
             self.state = "hidden"
-            self.cooldown = self.random.uniform(3.0, 7.0) * (1 - 0.45 * scale)
+            self.cooldown = self.random.uniform(2.5, 6.0) * (1 - 0.45 * scale)
 
         player_position = pygame.Vector2(player_rect.center)
         if any(area.collidepoint(player_position) for area in self.safe_areas):
@@ -233,17 +235,19 @@ class NightMonster:
                         5.0 - 2.0 * self.current_difficulty,
                     )
                     self.visible_timer = self.random.uniform(13.0, 19.0)
+                    self.emergence_timer = 0.62
                     self._choose_wander_target()
                     return
         self._hide()
 
     def _hide(self):
         self.state = "hidden"
-        self.cooldown = self.random.uniform(15.0, 24.0) * (
+        self.cooldown = self.random.uniform(12.0, 21.0) * (
             1 - 0.5 * self.current_difficulty
         )
         self.attack_timer = 0.0
         self.visible_timer = 0.0
+        self.emergence_timer = 0.0
         self.moving = False
 
     def start_eating(self):
@@ -388,10 +392,44 @@ class NightMonster:
         self.safe_areas = ()
         self._trail_positions = []
         self._trail_timer = 0.0
+        self.emergence_timer = 0.0
 
     def draw(self, screen, camera):
         if not self.visible:
             return
+
+        if self.emergence_timer > 0:
+            progress = 1 - self.emergence_timer / 0.62
+            base = camera.apply(self.rect)
+            center_x = base.centerx
+            center_y = base.bottom - round(3 * camera.zoom)
+            pulse = math.sin(progress * math.pi)
+            for ring_index in range(2):
+                radius_x = round((18 + progress * 18 + ring_index * 9) * camera.zoom)
+                radius_y = max(2, round((3 + pulse * 4 + ring_index) * camera.zoom))
+                ring = pygame.Rect(
+                    center_x - radius_x,
+                    center_y - radius_y,
+                    radius_x * 2,
+                    radius_y * 2,
+                )
+                pygame.draw.ellipse(
+                    screen,
+                    (24, 34, 40) if ring_index == 0 else (39, 51, 51),
+                    ring,
+                    max(1, round(camera.zoom)),
+                )
+            for index in range(5):
+                offset = round(math.sin(self.elapsed * 8 + index * 1.7) * 3 * camera.zoom)
+                tuft_x = center_x - round(19 * camera.zoom) + index * round(9 * camera.zoom)
+                tuft_y = center_y + round((index % 2) * 2 * camera.zoom)
+                pygame.draw.line(
+                    screen,
+                    (26, 42, 44),
+                    (tuft_x, tuft_y),
+                    (tuft_x + offset, tuft_y - round((5 + index % 3) * camera.zoom)),
+                    max(1, round(camera.zoom)),
+                )
 
         if self.moving:
             self._trail_timer += 1 / 60

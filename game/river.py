@@ -6,6 +6,7 @@ import random
 import pygame
 
 from game import settings
+from game.asset_loader import load_highlight_png, load_png
 
 
 class Riverbank:
@@ -25,6 +26,45 @@ class Riverbank:
             bridge_center_y - 86,
             108,
             172,
+        )
+        bridge_sprite = load_png("environment/structures/bridge_supplied.png")
+        self._bridge_sprite = (
+            pygame.transform.scale(bridge_sprite, self.bridge_rect.size)
+            if bridge_sprite is not None
+            else None
+        )
+        self._bridge_render_sprite = (
+            pygame.transform.scale(
+                self._bridge_sprite,
+                (
+                    max(1, round(self.bridge_rect.width * settings.CAMERA_ZOOM_MAX)),
+                    max(1, round(self.bridge_rect.height * settings.CAMERA_ZOOM_MAX)),
+                ),
+            )
+            if self._bridge_sprite is not None
+            else None
+        )
+        water_tile = load_highlight_png(
+            "environment/water/open_water_tile.png",
+            (
+                max(1, round(self.COLLISION_STEP * settings.CAMERA_ZOOM_MAX)),
+                max(1, round(16 * settings.CAMERA_ZOOM_MAX)),
+            ),
+            color_floor=(55, 140, 165),
+            opacity=155,
+        )
+        self._water_detail_tiles = (
+            tuple(
+                pygame.transform.flip(water_tile, flip_x, flip_y)
+                for flip_x, flip_y in (
+                    (False, False),
+                    (True, False),
+                    (False, True),
+                    (True, True),
+                )
+            )
+            if water_tile is not None
+            else ()
         )
         bridge_clear_left = (
             self.bridge_rect.left - settings.PLAYER_COLLISION_WIDTH / 2
@@ -212,6 +252,20 @@ class Riverbank:
             self._screen_points(camera, water),
         )
 
+        segment_index = x // self.COLLISION_STEP
+        if self._water_detail_tiles and segment_index % 3 == 1:
+            ripple_offset = round(math.sin(elapsed * 0.8 + x * 0.013) * 3)
+            detail_rect = camera.apply(
+                pygame.Rect(
+                    x + (end_x - x - 28) // 2,
+                    round((center_a + center_b) / 2 - 7 + ripple_offset),
+                    min(28, end_x - x),
+                    16,
+                )
+            )
+            tile = self._water_detail_tiles[segment_index & 3]
+            screen.blit(tile, detail_rect.topleft)
+
         if int((x + elapsed * 48) // 110) % 2:
             reflection_x = x + 7 + round((elapsed * 48) % max(1, end_x - x))
             reflection_y = center_a + math.sin(elapsed * 2.1 + x * 0.02) * 17
@@ -280,6 +334,12 @@ class Riverbank:
     def _draw_bridge(self, screen, camera):
         bridge = camera.apply(self.bridge_rect)
         if not bridge.colliderect(screen.get_rect()):
+            return
+        if self._bridge_sprite is not None:
+            sprite = self._bridge_render_sprite
+            if sprite.get_size() != bridge.size:
+                sprite = pygame.transform.scale(self._bridge_sprite, bridge.size)
+            screen.blit(sprite, bridge.topleft)
             return
         pygame.draw.rect(screen, (91, 69, 49), bridge.inflate(6, 4))
         pygame.draw.rect(screen, (157, 112, 72), bridge)
