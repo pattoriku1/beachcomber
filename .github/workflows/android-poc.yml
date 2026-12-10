@@ -27,8 +27,11 @@ jobs:
       APP_ANDROID_SKIP_UPDATE: "True"
 
     steps:
-      - name: Check out repository
+      - name: Check out Android project branch
         uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: android-poc
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -121,9 +124,11 @@ jobs:
           echo "$(python -m site --user-base)/bin" >> "$GITHUB_PATH"
 
       - name: Set up python-for-android
+        working-directory: android-poc
         run: buildozer android p4a -- --help
 
       - name: Build debug APK
+        working-directory: android-poc
         run: buildozer -v android debug
 
       - name: Upload APK
