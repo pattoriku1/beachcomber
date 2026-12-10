@@ -80,9 +80,8 @@ jobs:
 
       - name: Install Buildozer
         run: |
-          python -m venv "$RUNNER_TEMP/buildozer-venv"
-          echo "$RUNNER_TEMP/buildozer-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/buildozer-venv/bin/python" -m pip install --upgrade pip buildozer
+          python -m pip install --user --upgrade pip buildozer
+          echo "$(python -m site --user-base)/bin" >> "$GITHUB_PATH"
 
       - name: Set up python-for-android
         run: buildozer android p4a -- --help
