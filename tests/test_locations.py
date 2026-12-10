@@ -83,6 +83,47 @@ class HiddenLocationTests(unittest.TestCase):
                 LOCATION_IDS,
             )
 
+    def test_tidefinder_anomaly_only_exists_near_an_unopened_sealed_door(self):
+        world = BeachWorld(Player().rect)
+        world.set_unlocked_locations({"sealed_passage"})
+        sealed_door = next(
+            item for item in world.objects if item.kind == "sealed_door"
+        )
+        door_center = pygame.Vector2(sealed_door.rect.center)
+
+        self.assertTrue(world.tidefinder_anomaly_near(door_center, 10))
+        self.assertFalse(
+            world.tidefinder_anomaly_near(door_center + (100, 0), 10)
+        )
+
+        world.set_sealed_door_opened(True)
+        self.assertFalse(world.tidefinder_anomaly_near(door_center, 10))
+
+    def test_tide_pools_follow_the_twice_daily_tide_cycle(self):
+        world = BeachWorld(Player().rect)
+        period = world.TIDE_PERIOD_HOURS
+
+        world.update_tide(0)
+        self.assertEqual(world.tide_phase, "high")
+        self.assertAlmostEqual(world.tide_level, 1.0)
+
+        world.update_tide(period / 4)
+        self.assertEqual(world.tide_phase, "falling")
+
+        world.update_tide(period / 2)
+        self.assertEqual(world.tide_phase, "low")
+        self.assertAlmostEqual(world.tide_level, 0.0)
+
+        world.update_tide(period * 3 / 4)
+        self.assertEqual(world.tide_phase, "rising")
+        self.assertEqual(len(world.tide_pool_rects()), 3)
+
+    def test_tide_cycle_rejects_invalid_hours(self):
+        for hour in (-0.1, 24, float("nan"), float("inf"), True):
+            with self.subTest(hour=hour):
+                with self.assertRaises(ValueError):
+                    BeachWorld.tide_level_for_hour(hour)
+
     def test_existing_story_saves_gain_location_unlock_fields_compatibly(self):
         with tempfile.TemporaryDirectory() as folder:
             save_path = os.path.join(folder, "story.json")

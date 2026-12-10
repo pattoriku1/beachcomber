@@ -28,6 +28,17 @@ class Treasure:
     definition: TreasureDefinition
     condition: str
     coin_value: int
+    ground_type: str = "soft"
+
+    @property
+    def dig_time_multiplier(self):
+        """Return the added effort required by the sand around this find."""
+        return {
+            "soft": 0.85,
+            "wet": 1.0,
+            "compacted": 1.2,
+            "rocky": 1.5,
+        }.get(self.ground_type, 1.0)
 
 
 @dataclass(frozen=True)
@@ -247,6 +258,7 @@ class TreasureField:
                             definition,
                             condition,
                             coin_value,
+                            self._ground_type_at(position),
                         )
                     )
                     break
@@ -285,9 +297,29 @@ class TreasureField:
             settings.RARITY_BASE_VALUES[definition.rarity]
             * settings.CONDITION_MULTIPLIERS[condition]
         )
-        treasure = Treasure(point, definition, condition, coin_value)
+        treasure = Treasure(
+            point,
+            definition,
+            condition,
+            coin_value,
+            self._ground_type_at(point),
+        )
         self.treasures.append(treasure)
         return treasure
+
+    @staticmethod
+    def _ground_type_at(position):
+        """Map broad hand-authored world regions to distinct digging sand."""
+        if position.y < settings.MARKETPLACE_Y:
+            return "wet"
+        if position.y > settings.RIVER_BASE_Y:
+            return "rocky"
+        if (
+            abs(position.x - settings.MARKETPLACE_CENTER_X) < 360
+            and position.y < settings.RIVER_BASE_Y - 180
+        ):
+            return "compacted"
+        return "soft"
 
     def nearest_position(self, player_position):
         """Return the world position of the closest buried treasure."""

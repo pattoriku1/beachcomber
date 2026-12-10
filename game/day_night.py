@@ -41,6 +41,7 @@ class DayNightCycle:
             pygame.SRCALPHA,
         )
         self._light_mask_cache = {}
+        self._warm_cone_cache = {}
 
     @property
     def hour(self):
@@ -366,18 +367,6 @@ class DayNightCycle:
 
         screen_rect = camera.apply(player_rect)
         origin = (screen_rect.centerx, screen_rect.centery)
-        radius = max(1, round(145 * camera.zoom))
-        circle_mask = self._light_mask(
-            radius * 2 + 1,
-            radius * 2 + 1,
-            "circle",
-            0.22,
-        )
-        self._lighting_surface.blit(
-            circle_mask,
-            (origin[0] - radius, origin[1] - radius),
-            special_flags=pygame.BLEND_RGBA_MULT,
-        )
 
         direction_vectors = {
             "up": (0, -1),
@@ -401,14 +390,61 @@ class DayNightCycle:
             f"cone_{orientation}",
             0.34,
         )
+        beam_position = (
+            beam_center[0] - beam_size[0] // 2,
+            beam_center[1] - beam_size[1] // 2,
+        )
         self._lighting_surface.blit(
             beam_mask,
-            (
-                beam_center[0] - beam_size[0] // 2,
-                beam_center[1] - beam_size[1] // 2,
-            ),
+            beam_position,
             special_flags=pygame.BLEND_RGBA_MULT,
         )
+        return beam_size, orientation, beam_position
+
+    def _warm_cone(self, width, height, orientation, center_factor=0.34):
+        key = (width, height, orientation, round(center_factor, 3))
+        cached = self._warm_cone_cache.get(key)
+        if cached is not None:
+            return cached
+
+        warm = pygame.Surface((width, height), pygame.SRCALPHA)
+        longitudinal_length = height if orientation in ("up", "down") else width
+        lateral_width = width if orientation in ("up", "down") else height
+        center_lateral = lateral_width // 2
+        lateral_layers = 18
+        for step in range(longitudinal_length):
+            progress = step / max(1, longitudinal_length - 1)
+            half_width = max(
+                1,
+                round((lateral_width - 1) * 0.48 * math.sqrt(progress)),
+            )
+            distance_alpha = center_factor + (1 - center_factor) * self._smoothstep(
+                progress * 1.12
+            )
+            axis_position = (
+                longitudinal_length - step - 1
+                if orientation in ("up", "left")
+                else step
+            )
+            for layer in range(lateral_layers, -1, -1):
+                side_ratio = layer / lateral_layers
+                feather = self._smoothstep(
+                    max(0.0, min(1.0, (side_ratio - 0.55) / 0.45))
+                )
+                residual_alpha = distance_alpha + (1 - distance_alpha) * feather
+                alpha = round(255 * (1 - residual_alpha) * 0.34)
+                extent = round(half_width * side_ratio)
+                if orientation in ("up", "down"):
+                    start = (center_lateral - extent, axis_position)
+                    end = (center_lateral + extent, axis_position)
+                else:
+                    start = (axis_position, center_lateral - extent)
+                    end = (axis_position, center_lateral + extent)
+                pygame.draw.line(warm, (255, 190, 112, alpha), start, end)
+        if len(self._warm_cone_cache) >= 4:
+            self._warm_cone_cache.clear()
+        self._warm_cone_cache[key] = warm
+        return warm
 
     def _apply_ambient_lights(self, camera, ambient_lights):
         radius = max(1, round(96 * camera.zoom))
@@ -485,6 +521,7 @@ class DayNightCycle:
         ambient_lights=(),
         creature_lights=(),
         bonfire_lights=(),
+        player_light_enabled=True,
     ):
         """Grade daylight and reveal the world through nighttime light sources."""
         if self._lighting_surface.get_size() != screen.get_size():
@@ -517,15 +554,23 @@ class DayNightCycle:
 
         self._lighting_surface.fill((8, 18, 39, alpha))
         self._draw_terrain_tints(camera, alpha)
-        self._apply_player_light(
-            camera,
-            player_rect,
-            facing_direction,
-        )
+        player_beam = None
+        if player_light_enabled:
+            player_beam = self._apply_player_light(
+                camera,
+                player_rect,
+                facing_direction,
+            )
         self._apply_ambient_lights(camera, ambient_lights)
         self._apply_creature_lights(camera, creature_lights)
         self._apply_bonfire_lights(camera, bonfire_lights)
         screen.blit(self._lighting_surface, (0, 0))
+        if player_beam is not None:
+            beam_size, orientation, beam_position = player_beam
+            screen.blit(
+                self._warm_cone(*beam_size, orientation),
+                beam_position,
+            )
 
         fog_strength = round(alpha * 0.035)
         if fog_strength <= 0:

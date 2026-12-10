@@ -56,6 +56,8 @@ CONTROL_ACTION_LABELS = {
     Action.MOVE_DOWN: "Move Down",
     Action.INTERACT: "Interact",
     Action.DIG: "Dig / Search",
+    Action.SCAN: "Detector Scan",
+    Action.TOGGLE_FLASHLIGHT: "Toggle Flashlight",
     Action.OPEN_MAP: "Open Map",
     Action.TOGGLE_MINIMAP: "Toggle Minimap",
     Action.OPEN_INVENTORY: "Open Inventory",
@@ -156,8 +158,8 @@ def controls_action_rects():
 def controls_button_rects():
     panel = pygame.Rect(200, 20, 880, 680)
     return (
-        pygame.Rect(panel.x + 190, panel.bottom - 100, 220, 48),
-        pygame.Rect(panel.x + 470, panel.bottom - 100, 220, 48),
+        pygame.Rect(panel.x + 190, panel.bottom - 68, 220, 48),
+        pygame.Rect(panel.x + 470, panel.bottom - 68, 220, 48),
     )
 
 

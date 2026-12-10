@@ -17,6 +17,7 @@ from game.narrative import (
     HISTORICAL_RECORDS,
     MONSTER_LORE_ENTRIES,
     DialogueSession,
+    NEW_GAME_OPENING_PAGES,
     npc_dialogue_for,
 )
 from game.npcs import StoryNPCManager
@@ -30,6 +31,11 @@ class NarrativeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         pygame.init()
+
+    def test_new_game_opening_sets_scene_and_starter_kit_objective(self):
+        self.assertIn("eyes open beside the cottage bed", NEW_GAME_OPENING_PAGES[0])
+        self.assertIn("no tools or supplies", NEW_GAME_OPENING_PAGES[0])
+        self.assertIn("field kit", NEW_GAME_OPENING_PAGES[-1])
 
     def test_records_are_gated_persistent_and_do_not_advance_milestones(self):
         with tempfile.TemporaryDirectory() as folder:

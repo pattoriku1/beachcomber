@@ -3,6 +3,17 @@
 from dataclasses import dataclass
 
 
+NEW_GAME_OPENING_PAGES = (
+    "Your eyes open beside the cottage bed. Morning light slips through the "
+    "salt-streaked windows. The storm is gone, but you have no tools or supplies.",
+    "If you are reading this, the lighthouse light went out before dawn.",
+    "Find the brass mechanism by the western pier. It belongs in the lighthouse wheel.",
+    "Leave through the cottage door. Follow the shore, and do not trust the sand after dark.",
+    "A field kit with a metal detector and shovel is beside the chart table. "
+    "Take it before you head to the beach.",
+)
+
+
 @dataclass(frozen=True)
 class StoryNPCDefinition:
     id: str

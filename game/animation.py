@@ -65,13 +65,19 @@ class AnimationController:
         self.state = "idle"
         self.pose = self._make_pose()
 
-    def update(self, delta_time, movement, action="idle"):
+    def update(self, delta_time, movement, action="idle", facing_target=None):
         self.elapsed += max(0, delta_time)
         if movement.length_squared() > 0:
             if abs(movement.x) > abs(movement.y):
                 self.direction = "right" if movement.x > 0 else "left"
             else:
                 self.direction = "down" if movement.y > 0 else "up"
+        elif action == "digging" and facing_target is not None:
+            direction = pygame.Vector2(facing_target)
+            if abs(direction.x) > abs(direction.y):
+                self.direction = "right" if direction.x > 0 else "left"
+            elif direction.length_squared() > 0:
+                self.direction = "down" if direction.y > 0 else "up"
         if action == "digging":
             self.state = "digging"
         elif movement.length_squared() > 0:

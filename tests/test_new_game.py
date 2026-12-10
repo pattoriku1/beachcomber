@@ -17,6 +17,7 @@ import pygame
 from game import app as beachcomber_app
 from game import settings
 from game.collection import CollectionBook
+from game.core_progression import CoreProgression, MAX_ENERGY, MAX_HEALTH
 from game.customization import (
     DEFAULT_EQUIPPED,
     STARTER_COSMETIC_IDS,
@@ -44,6 +45,7 @@ class NewGameTests(unittest.TestCase):
     def save_paths(self, save_root):
         return {
             "collection": save_root / "collection.json",
+            "core": save_root / "core_progression.json",
             "upgrades": save_root / "upgrades.json",
             "cosmetics": save_root / "cosmetics.json",
             "story": save_root / "story.json",
@@ -76,6 +78,7 @@ class NewGameTests(unittest.TestCase):
 
         replacements = {
             "CollectionBook": store_factory(CollectionBook, "collection"),
+            "CoreProgression": store_factory(CoreProgression, "core"),
             "UpgradeManager": store_factory(UpgradeManager, "upgrades"),
             "CosmeticWardrobe": store_factory(CosmeticWardrobe, "cosmetics"),
             "StoryJournal": store_factory(StoryJournal, "story"),
@@ -120,6 +123,11 @@ class NewGameTests(unittest.TestCase):
                 0,
             )
         )
+
+        core = CoreProgression(paths["core"])
+        core.damage_health(35)
+        core.consume_energy(40)
+        core.save()
 
         progression = UpgradeManager(paths["upgrades"])
         progression.coins = 825
@@ -170,11 +178,14 @@ class NewGameTests(unittest.TestCase):
 
             self.assertEqual(len(players), 2)
             collection = CollectionBook(paths["collection"])
+            core = CoreProgression(paths["core"])
             progression = UpgradeManager(paths["upgrades"])
             wardrobe = CosmeticWardrobe(paths["cosmetics"])
             journal = StoryJournal(paths["story"])
             house_progress = HouseProgress(paths["house"])
             self.assertEqual(collection.total_collected, 0)
+            self.assertEqual(core.health, MAX_HEALTH)
+            self.assertEqual(core.energy, MAX_ENERGY)
             self.assertFalse(collection.time_display_unlocked)
             self.assertEqual(progression.coins, 0)
             self.assertEqual(progression.levels, {
@@ -220,7 +231,7 @@ class NewGameTests(unittest.TestCase):
                 ],
                 2: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
             }
-            for page_input in range(8):
+            for page_input in range(10):
                 keydown_frame = 3 + page_input * 2
                 events[keydown_frame] = [
                     pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)
@@ -228,8 +239,10 @@ class NewGameTests(unittest.TestCase):
                 events[keydown_frame + 1] = [
                     pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN)
                 ]
-            events[19] = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
-            events[20] = [pygame.event.Event(pygame.QUIT)]
+            events[23] = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_d)]
+            events[55] = [pygame.event.Event(pygame.KEYUP, key=pygame.K_d)]
+            events[56] = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_e)]
+            events[57] = [pygame.event.Event(pygame.QUIT)]
 
             self.run_app_with_events(save_root, events)
 

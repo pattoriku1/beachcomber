@@ -77,10 +77,13 @@ class SurvivalProgressTests(unittest.TestCase):
             3,
             0,
             days_survived=7,
+            survival_health=80,
+            survival_energy=45,
         )
         self.assertIn("Days Survived: 7", rendered_text)
         self.assertEqual(screen.get_at((20, 20))[:3], background)
         self.assertEqual(screen.get_at((640, 30))[:3], background)
+        self.assertNotEqual(screen.get_at((20, 80))[:3], background)
 
         fire = Bonfire((0, 0))
         fire.fuel_seconds = 10

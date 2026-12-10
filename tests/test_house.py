@@ -18,6 +18,7 @@ from game import app as beachcomber_app
 from game.asset_loader import load_png
 from game.camera import Camera
 from game.collection import CollectionBook
+from game.core_progression import CoreProgression
 from game.customization import CosmeticWardrobe
 from game.day_night import DayNightCycle
 from game.house import _draw_asset
@@ -422,6 +423,22 @@ class HouseTests(unittest.TestCase):
         self.assertEqual(player.position, exterior_position)
         self.assertFalse(house.exit(player))
 
+    def test_new_game_spawn_is_at_bed_and_clear_of_furniture(self):
+        player = Player()
+        house = PlayerHouse()
+        house.enter(
+            player,
+            spawn_position=house.STARTING_BED_SPAWN,
+        )
+
+        self.assertTrue(house.near_bed(player.collision_rect))
+        self.assertFalse(
+            any(
+                player.collision_rect.colliderect(solid)
+                for solid in house.interior_solids
+            )
+        )
+
     def test_starter_kit_is_reachable_from_the_cottage_spawn(self):
         house = PlayerHouse()
         player = Player()
@@ -436,6 +453,24 @@ class HouseTests(unittest.TestCase):
 
         screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
         house.draw_interior(screen, "day", starter_kit_available=True)
+
+    def test_workbench_is_interactable_from_a_clear_approach(self):
+        house = PlayerHouse()
+        player = Player()
+        player.set_position((612, 406))
+
+        self.assertTrue(house.near_workbench(player.collision_rect))
+        self.assertFalse(
+            house.near_workbench(pygame.Rect(900, 500, 22, 12))
+        )
+
+    def test_wardrobe_closet_is_interactable_from_outside_its_solid(self):
+        house = PlayerHouse()
+        player = Player()
+        player.set_position((930, 350))
+
+        self.assertTrue(house.near_closet(player.collision_rect))
+        self.assertFalse(player.collision_rect.colliderect(house.CLOSET_SOLID))
 
     def test_doorway_triggers_require_crossing_and_keep_safe_spawn(self):
         house = PlayerHouse()
@@ -684,6 +719,12 @@ class HouseTests(unittest.TestCase):
                     return [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)]
                 if frame == 9 and active_player is not None:
                     state["after_cancel_time"] = cycles[0].total_game_seconds
+                    tired_progress = CoreProgression(
+                        save_root / "core_progression.json"
+                    )
+                    tired_progress.damage_health(35)
+                    tired_progress.consume_energy(60)
+                    tired_progress.save()
                     active_player.set_position((200, 300))
                     return [
                         pygame.event.Event(pygame.KEYUP, key=pygame.K_ESCAPE),
@@ -698,6 +739,11 @@ class HouseTests(unittest.TestCase):
                 if 11 <= frame <= 14:
                     state["calls_during_sleep"].append(state["monster_calls"])
                 if frame == 15 and active_player is not None:
+                    recovered = CoreProgression(
+                        save_root / "core_progression.json"
+                    )
+                    self.assertEqual(recovered.health, 100)
+                    self.assertEqual(recovered.energy, 100)
                     active_player.set_position((620, 400))
                     return [pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN)]
                 if frame == 16 and active_player is not None:
@@ -740,6 +786,10 @@ class HouseTests(unittest.TestCase):
                     "CollectionBook": store_factory(
                         CollectionBook,
                         "collection.json",
+                    ),
+                    "CoreProgression": store_factory(
+                        CoreProgression,
+                        "core_progression.json",
                     ),
                     "HouseProgress": store_factory(
                         HouseProgress,

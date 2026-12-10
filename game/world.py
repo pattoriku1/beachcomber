@@ -51,10 +51,13 @@ class MarketLocation:
 class BeachWorld:
     """A larger beach with reusable, asset-free environmental objects."""
 
+    TIDE_PERIOD_HOURS = 12.42
+    TIDE_POOL_LAYOUT = ((360, 166, 90), (1420, 194, 100), (1680, 144, 76))
+
     MARKET_STALLS = {
         "exchange": ((69, 134, 186), (105, 166, 212)),
         "supply": ((79, 152, 102), (226, 190, 110)),
-        "boutique": ((212, 92, 98), (243, 198, 149)),
+        "upgrade": ((212, 145, 76), (243, 198, 119)),
     }
 
     OBJECT_SIZES = {
@@ -126,6 +129,8 @@ class BeachWorld:
         self.sign_font = get_game_font(18)
         self._lantern_glow = self._create_lantern_glow()
         self.shoreline = OceanShoreline(self.bounds)
+        self.tide_level = 0.5
+        self.tide_phase = "falling"
         self.river = Riverbank(self.bounds)
         self._sand_terrain_tiles = self._load_terrain_tiles(
             self.SAND_TERRAIN_TILE_PATHS
@@ -386,6 +391,124 @@ class BeachWorld:
             if item.kind == "sealed_door":
                 return player_rect.colliderect(item.rect.inflate(48, 48))
         return False
+
+    def tidefinder_anomaly_near(self, player_position, radius):
+        """Detect the sealed-passage signal distortion within Tidefinder range."""
+        if (
+            self._sealed_door_opened
+            or "sealed_passage" not in self._unlocked_location_ids
+            or radius <= 0
+        ):
+            return False
+        sealed_door = next(
+            (item for item in self.objects if item.kind == "sealed_door"),
+            None,
+        )
+        if sealed_door is None:
+            return False
+        return (
+            pygame.Vector2(player_position).distance_to(sealed_door.rect.center)
+            <= radius
+        )
+
+    @classmethod
+    def tide_level_for_hour(cls, hour):
+        """Return a semidiurnal tide level from 0 (low) to 1 (high)."""
+        if (
+            type(hour) not in (int, float)
+            or not math.isfinite(hour)
+            or not 0 <= hour < 24
+        ):
+            raise ValueError("Tide time must be an hour from 0 up to 24.")
+        return (math.cos(math.tau * hour / cls.TIDE_PERIOD_HOURS) + 1) / 2
+
+    def update_tide(self, hour):
+        """Update the island tide and the phase used by its tide pools."""
+        self.tide_level = self.tide_level_for_hour(hour)
+        angle = math.tau * hour / self.TIDE_PERIOD_HOURS
+        if self.tide_level >= 0.72:
+            self.tide_phase = "high"
+        elif self.tide_level <= 0.28:
+            self.tide_phase = "low"
+        else:
+            self.tide_phase = "falling" if math.sin(angle) > 0 else "rising"
+
+    def tide_pool_rects(self):
+        """Return the fixed, hand-placed rock pools along the upper beach."""
+        return tuple(
+            pygame.Rect(
+                center_x,
+                round(self.shoreline.coastline_y(center_x) + 82),
+                width,
+                height,
+            )
+            for center_x, width, height in self.TIDE_POOL_LAYOUT
+        )
+
+    def _draw_tide_pools(self, screen, camera, elapsed):
+        for index, (world_rect, layout) in enumerate(
+            zip(self.tide_pool_rects(), self.TIDE_POOL_LAYOUT)
+        ):
+            _, width, height = layout
+            rect = camera.apply(world_rect)
+            if not rect.colliderect(screen.get_rect()):
+                continue
+            pygame.draw.ellipse(screen, (148, 137, 103), rect.inflate(12, 10))
+            pygame.draw.ellipse(screen, (110, 128, 105), rect.inflate(-2, -2))
+            exposure = 1.0 - self.tide_level
+            water_rect = rect.inflate(
+                -round(width * 0.36 * exposure),
+                -round(height * 0.38 * exposure),
+            )
+            if water_rect.width > 0 and water_rect.height > 0:
+                water_color = (
+                    round(70 + 24 * self.tide_level),
+                    round(151 + 30 * self.tide_level),
+                    round(152 + 28 * self.tide_level),
+                )
+                pygame.draw.ellipse(screen, water_color, water_rect)
+                glint_x = water_rect.x + round(
+                    water_rect.width * (0.3 + 0.4 * ((elapsed + index) % 2))
+                )
+                glint_y = water_rect.y + water_rect.height // 3
+                pygame.draw.ellipse(
+                    screen,
+                    (188, 222, 199),
+                    (
+                        glint_x,
+                        glint_y,
+                        max(2, rect.width // 12),
+                        max(1, rect.height // 18),
+                    ),
+                )
+
+            if self.tide_level < 0.42:
+                # Exposed pools reveal small crabs and shell beds at low tide.
+                for creature_index, fraction in enumerate((0.16, 0.78, 0.63)):
+                    creature_x = rect.x + round(rect.width * fraction)
+                    creature_y = rect.bottom - round(
+                        rect.height * (0.26 + 0.12 * (creature_index % 2))
+                    )
+                    radius = max(2, round((4 if creature_index == 1 else 3) * camera.zoom))
+                    color = (211, 119, 87) if creature_index == 1 else (227, 190, 124)
+                    pygame.draw.circle(
+                        screen,
+                        color,
+                        (creature_x, creature_y),
+                        radius,
+                    )
+                    if creature_index == 1:
+                        for direction in (-1, 1):
+                            pygame.draw.line(
+                                screen,
+                                (191, 92, 70),
+                                (creature_x, creature_y),
+                                (
+                                    creature_x + direction * max(3, round(8 * camera.zoom)),
+                                    creature_y - max(2, round(4 * camera.zoom)),
+                                ),
+                                max(1, round(2 * camera.zoom)),
+                            )
 
     def _rebuild_collision(self):
         location_solids = tuple(
@@ -679,7 +802,7 @@ class BeachWorld:
         definitions = (
             ("exchange", "Treasure Exchange", "EXCHANGE"),
             ("supply", "Supply Shop", "SUPPLIES"),
-            ("boutique", "Beach Boutique", "BOUTIQUE"),
+            ("upgrade", "Upgrade Booth", "UPGRADE"),
         )
         return tuple(
             MarketLocation(
@@ -900,6 +1023,8 @@ class BeachWorld:
                 pygame.draw.line(screen, (205, 197, 170), detail.topleft, detail.topright, 1)
             else:
                 pygame.draw.ellipse(screen, (177, 157, 125), detail)
+
+        self._draw_tide_pools(screen, camera, elapsed)
 
         for entry in self.footprints:
             x, y, direction = entry[0], entry[1], entry[2]

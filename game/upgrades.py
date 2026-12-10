@@ -41,14 +41,15 @@ class InventoryStack:
 
 UPGRADE_CATALOG = {
     "detector": UpgradeDefinition(
-        "Metal Detector",
+        "Tidefinder",
         "Detection range",
-        "px",
+        "tiles",
         (
-            UpgradeLevel(1, settings.DETECTOR_RANGE, 0),
-            UpgradeLevel(2, 340, 80),
-            UpgradeLevel(3, 440, 180),
-            UpgradeLevel(4, 560, 350),
+            UpgradeLevel(1, 5, 0),
+            UpgradeLevel(2, 7, 350),
+            UpgradeLevel(3, 9, 800),
+            UpgradeLevel(4, 12, 1500),
+            UpgradeLevel(5, 15, 2600),
         ),
     ),
     "shovel": UpgradeDefinition(
@@ -56,10 +57,11 @@ UPGRADE_CATALOG = {
         "Dig time",
         "sec",
         (
-            UpgradeLevel(1, 1.0, 0),
-            UpgradeLevel(2, 0.75, 60),
-            UpgradeLevel(3, 0.5, 150),
-            UpgradeLevel(4, 0.3, 300),
+            UpgradeLevel(1, 6.0, 0),
+            UpgradeLevel(2, 5.0, 250),
+            UpgradeLevel(3, 4.0, 550),
+            UpgradeLevel(4, 3.0, 1000),
+            UpgradeLevel(5, 2.0, 1800),
         ),
     ),
     "backpack": UpgradeDefinition(
@@ -75,7 +77,23 @@ UPGRADE_CATALOG = {
     ),
 }
 
-SHOVEL_USES_BY_LEVEL = {1: 25, 2: 35, 3: 45, 4: 60}
+SHOVEL_USES_BY_LEVEL = {1: 25, 2: 35, 3: 45, 4: 60, 5: 75}
+MATERIAL_PRICES = {"planks": 40, "metal_scraps": 30}
+TIDEGLASS_LENS_PRICE = 1200
+FLASHLIGHT_PRICE = 180
+BATTERY_PACK_PRICE = 60
+BATTERY_PACK_SECONDS = 300
+MAX_FLASHLIGHT_CHARGE = 1800
+FIELD_REPAIR_KIT_PRICE = 120
+DRY_BAG_PRICE = 150
+SUPPLY_ITEM_KEYS = (
+    "planks",
+    "metal_scraps",
+    "flashlight",
+    "battery_pack",
+    "repair_kit",
+    "dry_bag",
+)
 
 
 class UpgradeManager:
@@ -91,9 +109,18 @@ class UpgradeManager:
         self.coins = 0
         self.levels = {key: 1 for key in UPGRADE_CATALOG}
         self.shovel_durability = SHOVEL_USES_BY_LEVEL[1]
+        self.detector_durability = 25
+        self.materials = {"planks": 0, "metal_scraps": 0}
+        self.detector_lens = False
         # Existing saves and ordinary Continue sessions retain their tools.
         # A confirmed New Game resets these to false for the opening handoff.
-        self.equipment = {"detector": True, "shovel": True}
+        self.equipment = {
+            "detector": True,
+            "shovel": True,
+            "flashlight": False,
+        }
+        self.flashlight_charge = 0.0
+        self.dry_bag_owned = False
         self.starter_kit_available = False
         self.carried_treasures: list[CarriedTreasure] = []
         self.collection_discoveries_synced = False
@@ -104,8 +131,79 @@ class UpgradeManager:
         return UPGRADE_CATALOG[key].levels[self.levels[key] - 1]
 
     @property
+    def detector_range(self):
+        """Return the Tidefinder range in world pixels for signal systems."""
+        pixels_per_tile = settings.DETECTOR_RANGE / 5
+        return round(self.current_upgrade("detector").value * pixels_per_tile)
+
+    @property
     def max_shovel_durability(self):
         return SHOVEL_USES_BY_LEVEL[self.levels["shovel"]]
+
+    @property
+    def carry_capacity(self):
+        return int(self.current_upgrade("backpack").value) + (
+            2 if self.dry_bag_owned else 0
+        )
+
+    def purchase_flashlight(self):
+        if self.owns_equipment("flashlight") or self.coins < FLASHLIGHT_PRICE:
+            return False
+        self.coins -= FLASHLIGHT_PRICE
+        self.equipment["flashlight"] = True
+        self.flashlight_charge = 360.0
+        self.save()
+        return True
+
+    def purchase_battery_pack(self):
+        if (
+            not self.owns_equipment("flashlight")
+            or self.coins < BATTERY_PACK_PRICE
+            or self.flashlight_charge >= MAX_FLASHLIGHT_CHARGE
+        ):
+            return False
+        self.coins -= BATTERY_PACK_PRICE
+        self.flashlight_charge = min(
+            MAX_FLASHLIGHT_CHARGE,
+            self.flashlight_charge + BATTERY_PACK_SECONDS,
+        )
+        self.save()
+        return True
+
+    def drain_flashlight(self, seconds):
+        if type(seconds) not in (int, float) or seconds < 0:
+            raise ValueError("Flashlight drain must be a non-negative duration.")
+        if not self.owns_equipment("flashlight") or self.flashlight_charge <= 0:
+            self.flashlight_charge = 0.0
+            return False
+        self.flashlight_charge = max(0.0, self.flashlight_charge - seconds)
+        return self.flashlight_charge > 0
+
+    def purchase_field_repair_kit(self, equipment):
+        if equipment not in ("detector", "shovel"):
+            raise KeyError(equipment)
+        damaged = (
+            self.detector_repair_cost > 0
+            if equipment == "detector"
+            else self.shovel_repair_cost > 0
+        )
+        if not damaged or self.coins < FIELD_REPAIR_KIT_PRICE:
+            return False
+        self.coins -= FIELD_REPAIR_KIT_PRICE
+        if equipment == "detector":
+            self.detector_durability = 25
+        else:
+            self.shovel_durability = self.max_shovel_durability
+        self.save()
+        return True
+
+    def purchase_dry_bag(self):
+        if self.dry_bag_owned or self.coins < DRY_BAG_PRICE:
+            return False
+        self.coins -= DRY_BAG_PRICE
+        self.dry_bag_owned = True
+        self.save()
+        return True
 
     @property
     def shovel_repair_cost(self):
@@ -136,6 +234,27 @@ class UpgradeManager:
         self.save()
         return True
 
+    @property
+    def detector_repair_cost(self):
+        missing_uses = 25 - self.detector_durability
+        return ceil(missing_uses / 2) if missing_uses > 0 else 0
+
+    def use_detector(self):
+        if not self.owns_equipment("detector") or self.detector_durability <= 0:
+            return False
+        self.detector_durability -= 1
+        self.save()
+        return True
+
+    def repair_detector(self):
+        cost = self.detector_repair_cost
+        if not self.owns_equipment("detector") or cost <= 0 or self.coins < cost:
+            return False
+        self.coins -= cost
+        self.detector_durability = 25
+        self.save()
+        return True
+
     def owns_equipment(self, key):
         """Return whether the player has unlocked a gameplay tool."""
         if key not in self.equipment:
@@ -149,6 +268,46 @@ class UpgradeManager:
         if self.equipment[key]:
             return False
         self.equipment[key] = True
+        self.save()
+        return True
+
+    def purchase_material(self, material, price):
+        """Buy one crafting material from the supply shop."""
+        if material not in self.materials:
+            raise KeyError(material)
+        if type(price) is not int or price < 0 or self.coins < price:
+            return False
+        self.coins -= price
+        self.materials[material] += 1
+        self.save()
+        return True
+
+    def purchase_tideglass_lens(self):
+        """Install the directional lens after reaching Tidefinder Mk. V."""
+        if (
+            self.detector_lens
+            or not self.owns_equipment("detector")
+            or self.levels["detector"] < len(UPGRADE_CATALOG["detector"].levels)
+            or self.coins < TIDEGLASS_LENS_PRICE
+        ):
+            return False
+        self.coins -= TIDEGLASS_LENS_PRICE
+        self.detector_lens = True
+        self.save()
+        return True
+
+    def craft_shovel(self):
+        """Craft a replacement shovel at the workbench from the recipe."""
+        if self.owns_equipment("shovel") and self.shovel_durability > 0:
+            return False
+        if self.materials["planks"] < 1 or self.materials["metal_scraps"] < 3:
+            return False
+        self.materials["planks"] -= 1
+        self.materials["metal_scraps"] -= 3
+        if not self.owns_equipment("shovel"):
+            self.levels["shovel"] = 1
+            self.equipment["shovel"] = True
+        self.shovel_durability = self.max_shovel_durability
         self.save()
         return True
 
@@ -191,7 +350,7 @@ class UpgradeManager:
         """Store a found treasure until it is sold at the shop."""
         if treasure.definition.story_artifact:
             raise ValueError("Story artifacts cannot be stored in the backpack.")
-        capacity = int(self.current_upgrade("backpack").value)
+        capacity = self.carry_capacity
         if len(self.carried_treasures) >= capacity:
             raise ValueError("The backpack is full.")
 
@@ -282,7 +441,16 @@ class UpgradeManager:
         self.coins = 0
         self.levels = {key: 1 for key in UPGRADE_CATALOG}
         self.shovel_durability = SHOVEL_USES_BY_LEVEL[1]
-        self.equipment = {"detector": False, "shovel": False}
+        self.detector_durability = 25
+        self.materials = {"planks": 0, "metal_scraps": 0}
+        self.detector_lens = False
+        self.equipment = {
+            "detector": False,
+            "shovel": False,
+            "flashlight": False,
+        }
+        self.flashlight_charge = 0.0
+        self.dry_bag_owned = False
         self.starter_kit_available = True
         self.carried_treasures = []
         self.collection_discoveries_synced = False
@@ -295,6 +463,11 @@ class UpgradeManager:
             "coins": self.coins,
             "levels": self.levels,
             "shovel_durability": self.shovel_durability,
+            "detector_durability": self.detector_durability,
+            "materials": self.materials,
+            "detector_lens": self.detector_lens,
+            "flashlight_charge": self.flashlight_charge,
+            "dry_bag_owned": self.dry_bag_owned,
             "equipment": self.equipment,
             "starter_kit_available": self.starter_kit_available,
             "collection_discoveries_synced": (
@@ -338,9 +511,11 @@ class UpgradeManager:
         saved_levels = save_data["levels"]
         saved_equipment = save_data.get("equipment")
         if saved_equipment is not None:
+            legacy_equipment_keys = {"detector", "shovel"}
             if (
                 not isinstance(saved_equipment, dict)
-                or set(saved_equipment) != set(self.equipment)
+                or set(saved_equipment)
+                not in (legacy_equipment_keys, set(self.equipment))
                 or any(
                     type(owned) is not bool
                     for owned in saved_equipment.values()
@@ -421,7 +596,41 @@ class UpgradeManager:
                 "The upgrades save file has invalid shovel durability."
             )
         self.shovel_durability = saved_shovel_durability
+        detector_durability = save_data.get("detector_durability", 25)
+        if type(detector_durability) is not int or not 0 <= detector_durability <= 25:
+            raise ValueError("The upgrades save file has invalid detector durability.")
+        self.detector_durability = detector_durability
+
+        saved_materials = save_data.get(
+            "materials",
+            {"planks": 0, "metal_scraps": 0},
+        )
+        if (
+            not isinstance(saved_materials, dict)
+            or set(saved_materials) != set(self.materials)
+            or any(
+                type(quantity) is not int or quantity < 0
+                for quantity in saved_materials.values()
+            )
+        ):
+            raise ValueError("The upgrades save file has invalid materials.")
+        self.materials.update(saved_materials)
+        detector_lens = save_data.get("detector_lens", False)
+        if type(detector_lens) is not bool:
+            raise ValueError("The upgrades save file has invalid lens data.")
+        self.detector_lens = detector_lens
+        flashlight_charge = save_data.get("flashlight_charge", 0.0)
+        if (
+            type(flashlight_charge) not in (int, float)
+            or not 0 <= flashlight_charge <= MAX_FLASHLIGHT_CHARGE
+        ):
+            raise ValueError("The upgrades save file has invalid flashlight charge.")
+        self.flashlight_charge = float(flashlight_charge)
+        dry_bag_owned = save_data.get("dry_bag_owned", False)
+        if type(dry_bag_owned) is not bool:
+            raise ValueError("The upgrades save file has invalid container data.")
+        self.dry_bag_owned = dry_bag_owned
         self.collection_discoveries_synced = discoveries_synced
-        capacity = int(self.current_upgrade("backpack").value)
+        capacity = self.carry_capacity
         if len(self.carried_treasures) > capacity:
             raise ValueError("The saved backpack exceeds its carry capacity.")

@@ -27,7 +27,16 @@ from game.ui import (
     get_overlay_surface,
     get_scratch_surface,
 )
-from game.upgrades import UPGRADE_CATALOG
+from game.upgrades import (
+    MATERIAL_PRICES,
+    BATTERY_PACK_PRICE,
+    DRY_BAG_PRICE,
+    FIELD_REPAIR_KIT_PRICE,
+    FLASHLIGHT_PRICE,
+    SUPPLY_ITEM_KEYS,
+    TIDEGLASS_LENS_PRICE,
+    UPGRADE_CATALOG,
+)
 
 
 def draw_watch_icon(screen, center, scale=1):
@@ -140,6 +149,33 @@ def shop_buy_button_rect():
 def shop_repair_button_rect():
     panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
     return pygame.Rect(panel.right - 220, panel.y + 58, 190, 48)
+
+
+def shop_material_button_rects():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return (
+        pygame.Rect(panel.x + 28, panel.y + 510, 310, 42),
+        pygame.Rect(panel.x + 360, panel.y + 510, 310, 42),
+    )
+
+
+def shop_supply_item_rects():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    column_width = (panel.width - 72) // 2
+    return tuple(
+        pygame.Rect(
+            panel.x + 28 + (index % 2) * (column_width + 16),
+            panel.y + 130 + (index // 2) * 108,
+            column_width,
+            94,
+        )
+        for index, _ in enumerate(SUPPLY_ITEM_KEYS)
+    )
+
+
+def shop_lens_button_rect():
+    panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
+    return pygame.Rect(panel.x + 692, panel.y + 510, 392, 42)
 
 
 def exchange_item_rects(stack_count):
@@ -419,6 +455,12 @@ def draw_game_hud(
     shovel_durability=None,
     shovel_max_durability=None,
     shovel_owned=True,
+    detector_durability=None,
+    detector_owned=True,
+    flashlight_charge=0,
+    flashlight_owned=False,
+    survival_health=None,
+    survival_energy=None,
 ):
     """Draw survival progress, score, and nearby interaction feedback."""
 
@@ -458,10 +500,30 @@ def draw_game_hud(
         )
         screen.blit(sub_surface, (badge_rect.x + 52, badge_rect.y + 30))
 
+    if survival_health is not None and survival_energy is not None:
+        survival_panel = pygame.Rect(18, 78, 236, 66)
+        _draw_panel(screen, survival_panel)
+        survival_font = get_game_font(18)
+        for index, (label, value, color) in enumerate((
+            ("Health", survival_health, (206, 91, 78)),
+            ("Energy", survival_energy, (224, 184, 80)),
+        )):
+            row_y = survival_panel.y + 12 + index * 28
+            screen.blit(
+                survival_font.render(f"{label} {round(value)}", True, settings.HUD_TEXT_COLOR),
+                (survival_panel.x + 12, row_y),
+            )
+            bar = pygame.Rect(survival_panel.x + 112, row_y + 4, 110, 10)
+            pygame.draw.rect(screen, (44, 51, 48), bar, border_radius=4)
+            fill = bar.copy()
+            fill.width = round(bar.width * max(0.0, min(1.0, value / 100)))
+            if fill.width:
+                pygame.draw.rect(screen, color, fill, border_radius=4)
+
     if compass_bearing is not None:
         _draw_compass_indicator(screen, font, compass_bearing)
 
-    stats_height = 264 if nearby_bonfire is not None else 234
+    stats_height = 300 if nearby_bonfire is not None else 270
     stats_panel = pygame.Rect(settings.WINDOW_WIDTH - 286, 188, 270, stats_height)
     _draw_panel(screen, stats_panel)
 
@@ -504,7 +566,23 @@ def draw_game_hud(
     )
     screen.blit(wood_text, (stats_panel.x + 44, stats_panel.y + 162))
 
-    shovel_y = stats_panel.y + 192
+    detector_y = stats_panel.y + 192
+    detector_label = (
+        f"Detector: {detector_durability}/25"
+        if detector_owned and detector_durability is not None
+        else "Detector: Not collected"
+    )
+    detector_color = (
+        settings.CONDITION_COLORS["Broken"]
+        if detector_durability == 0
+        else settings.CONDITION_COLORS["Unusable"]
+        if detector_durability is not None and detector_durability <= 5
+        else settings.HUD_TEXT_COLOR
+    )
+    draw_item_icon(screen, "detector", (stats_panel.x + 27, detector_y + 10), size=22)
+    screen.blit(font.render(detector_label, True, detector_color), (stats_panel.x + 44, detector_y))
+
+    shovel_y = stats_panel.y + 222
     if shovel_owned and shovel_durability is not None:
         shovel_label = (
             f"Shovel: {shovel_durability}/{shovel_max_durability}"
@@ -544,7 +622,31 @@ def draw_game_hud(
             else settings.HUD_TEXT_COLOR
         )
         fire_text = font.render(fire_label, True, fire_color)
-        screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 222))
+        screen.blit(fire_text, (stats_panel.x + 16, stats_panel.y + 252))
+
+    flashlight_label = (
+        f"Flashlight: {math.ceil(flashlight_charge)}s"
+        if flashlight_owned and flashlight_charge > 0
+        else "Flashlight: Empty"
+        if flashlight_owned
+        else "Flashlight: Not collected"
+    )
+    flashlight_y = stats_panel.y + (276 if nearby_bonfire is not None else 252)
+    flashlight_color = (
+        settings.CONDITION_COLORS["Unusable"]
+        if flashlight_owned and flashlight_charge <= 0
+        else settings.HUD_TEXT_COLOR
+    )
+    draw_item_icon(
+        screen,
+        "flashlight",
+        (stats_panel.x + 27, flashlight_y + 10),
+        size=22,
+    )
+    screen.blit(
+        font.render(flashlight_label, True, flashlight_color),
+        (stats_panel.x + 44, flashlight_y),
+    )
 
     hint_text = "  |  ".join(
         (
@@ -556,6 +658,7 @@ def draw_game_hud(
             f"{display_action_binding(Action.OPEN_BONFIRE, key_bindings)}: "
             "Bonfire",
             f"{display_action_binding(Action.DIG, key_bindings)}: Dig",
+            f"{display_action_binding(Action.TOGGLE_FLASHLIGHT, key_bindings)}: Flashlight",
         )
     )
     hint_lines = _wrap_text_lines(
@@ -1601,6 +1704,7 @@ def draw_shop(
     message_color=None,
     mouse_position=None,
     pressed_position=None,
+    shop_type="upgrade",
 ):
     """Draw the supply shop upgrades and purchase feedback."""
     overlay = get_overlay_surface(screen.get_size())
@@ -1610,7 +1714,8 @@ def draw_shop(
     panel = pygame.Rect(84, 48, settings.WINDOW_WIDTH - 168, 624)
     _draw_panel(screen, panel)
 
-    title = title_font.render("BEACH SUPPLY SHOP", True, settings.HUD_TEXT_COLOR)
+    title_text = "BEACH SUPPLY SHOP" if shop_type == "supply" else "UPGRADE BOOTH"
+    title = title_font.render(title_text, True, settings.HUD_TEXT_COLOR)
     screen.blit(title, (panel.x + 28, panel.y + 14))
 
     draw_button(
@@ -1622,14 +1727,82 @@ def draw_shop(
         pressed_position,
     )
 
-    capacity = int(progression.current_upgrade("backpack").value)
+    capacity = progression.carry_capacity
     shop_summary = font.render(
         f"Coins: {progression.coins}     Backpack: "
-        f"{len(carried_treasures)}/{capacity}",
+        f"{len(carried_treasures)}/{capacity}     Materials: "
+        f"{progression.materials['planks']} planks / "
+        f"{progression.materials['metal_scraps']} scrap",
         True,
         settings.HUD_TEXT_COLOR,
     )
     screen.blit(shop_summary, (panel.x + 30, panel.y + 62))
+    if shop_type == "supply":
+        supply_data = {
+            "planks": (
+                "PLANK",
+                f"Owned: {progression.materials['planks']}",
+                MATERIAL_PRICES["planks"],
+            ),
+            "metal_scraps": (
+                "METAL SCRAP",
+                f"Owned: {progression.materials['metal_scraps']}",
+                MATERIAL_PRICES["metal_scraps"],
+            ),
+            "flashlight": (
+                "FLASHLIGHT",
+                "Owned" if progression.owns_equipment("flashlight") else "Directional night light",
+                FLASHLIGHT_PRICE,
+            ),
+            "battery_pack": (
+                "BATTERY PACK",
+                f"Charge: {round(progression.flashlight_charge)} sec",
+                BATTERY_PACK_PRICE,
+            ),
+            "repair_kit": (
+                "FIELD REPAIR KIT",
+                "Repairs the selected worn tool",
+                FIELD_REPAIR_KIT_PRICE,
+            ),
+            "dry_bag": (
+                "DRY BAG",
+                "Owned (+2 bag slots)" if progression.dry_bag_owned else "Adds 2 bag slots",
+                DRY_BAG_PRICE,
+            ),
+        }
+        for item_key, rect in zip(SUPPLY_ITEM_KEYS, shop_supply_item_rects()):
+            label, detail, price = supply_data[item_key]
+            draw_button(
+                screen,
+                small_font,
+                rect,
+                f"BUY {label}  ({price}c)",
+                mouse_position,
+                pressed_position,
+            )
+            detail_surface = small_font.render(
+                detail,
+                True,
+                settings.HUD_TEXT_COLOR,
+            )
+            screen.blit(detail_surface, (rect.x + 14, rect.y + 61))
+        if message:
+            screen.blit(
+                small_font.render(
+                    message,
+                    True,
+                    message_color or settings.HUD_TEXT_COLOR,
+                ),
+                (panel.x + 30, panel.y + 100),
+            )
+        help_text = small_font.render(
+            "Click or press 1-6 to buy  |  ESC: Leave shop",
+            True,
+            settings.HUD_TEXT_COLOR,
+        )
+        screen.blit(help_text, help_text.get_rect(midbottom=(panel.centerx, panel.bottom - 16)))
+        return
+
     draw_button(
         screen,
         small_font,
@@ -1640,11 +1813,11 @@ def draw_shop(
     )
     repair_cost = progression.shovel_repair_cost
     repair_label = (
-        f"REPAIR {repair_cost}c"
-        if progression.owns_equipment("shovel") and repair_cost > 0
-        else "SHOVEL OK"
-        if progression.owns_equipment("shovel")
-        else "NO SHOVEL"
+        f"REPAIR DETECTOR {progression.detector_repair_cost}c"
+        if progression.detector_repair_cost > 0
+        else f"REPAIR SHOVEL {repair_cost}c"
+        if repair_cost > 0
+        else "TOOLS OK"
     )
     draw_button(
         screen,
@@ -1686,17 +1859,22 @@ def draw_shop(
             (row.x + 34, row.y + 42),
             size=38,
         )
-        name_text = font.render(upgrade.name, True, settings.HUD_TEXT_COLOR)
+        upgrade_name = upgrade.name
+        if key == "detector":
+            tier_names = ("I", "II", "III", "IV", "V")
+            upgrade_name = f"Tidefinder Mk. {tier_names[current.level - 1]}"
+        name_text = font.render(upgrade_name, True, settings.HUD_TEXT_COLOR)
         screen.blit(name_text, (row.x + 64, row.y + 8))
 
         current_text = small_font.render(
             f"Current Level {current.level}: "
             f"{upgrade.effect} {_format_upgrade_value(upgrade, current.value)}"
             + (
-                f"  |  Uses: {progression.shovel_durability}/"
+                f"  |  Uses: {progression.detector_durability}/25"
+                if key == "detector" and progression.owns_equipment("detector")
+                else f"  |  Uses: {progression.shovel_durability}/"
                 f"{progression.max_shovel_durability}"
-                if key == "shovel"
-                and progression.owns_equipment("shovel")
+                if key == "shovel" and progression.owns_equipment("shovel")
                 else ""
             ),
             True,
@@ -1733,8 +1911,29 @@ def draw_shop(
             )
             screen.blit(benefit_text, (row.x + 64, row.y + 84))
 
+    lens_label = (
+        "TIDEGLASS LENS INSTALLED"
+        if progression.detector_lens
+        else "TIDEFINDER MK. V REQUIRED"
+        if progression.levels["detector"] < len(
+            UPGRADE_CATALOG["detector"].levels
+        )
+        else f"TIDEGLASS LENS  (3: {TIDEGLASS_LENS_PRICE}c)"
+    )
+    draw_button(
+        screen,
+        small_font,
+        shop_lens_button_rect(),
+        lens_label,
+        mouse_position,
+        pressed_position,
+        progression.levels["detector"] >= len(
+            UPGRADE_CATALOG["detector"].levels
+        ),
+    )
+
     controls = small_font.render(
-        "Click an upgrade, then BUY  |  SPACE: Buy  |  R: Repair shovel  |  ESC: Leave shop",
+        "SPACE: Upgrade  |  R: Repair  |  1/2: Materials  |  3: Lens  |  ESC: Leave shop",
         True,
         settings.HUD_TEXT_COLOR,
     )

@@ -2,7 +2,7 @@
 
 This document tracks the implementation status of the complete master development prompt. It serves as a handoff guide for AI collaborators continuing the project.
 
-**Last Updated:** 2026-12-09
+**Last Updated:** 2026-12-10
 **Current Branch:** `main`
 **Project Status:** Major overhaul in progress
 
@@ -28,11 +28,11 @@ This document tracks the implementation status of the complete master developmen
 | Phase | Name | Status | Progress |
 |-------|------|--------|----------|
 | 1 | Stabilization | ✅ COMPLETE | 100% |
-| 2 | Starting Gameplay | 🚧 IN PROGRESS | ~70% |
-| 3 | Equipment & Economy | 🚧 IN PROGRESS | ~35% |
-| 4 | World Construction | ⏳ PENDING | 0% |
+| 2 | Starting Gameplay | 🚧 IN PROGRESS | ~50% |
+| 3 | Equipment & Economy | ✅ COMPLETE | 100% |
+| 4 | World Construction | 🚧 IN PROGRESS | ~5% |
 | 5 | Graphics Overhaul | 🚧 IN PROGRESS | ~30% |
-| 6 | Dynamic Lighting | 🚧 IN PROGRESS | ~40% |
+| 6 | Dynamic Lighting | 🚧 IN PROGRESS | ~45% |
 | 7 | World Simulation | 🚧 IN PROGRESS | ~30% |
 | 8 | NPC System | ⏳ PENDING | 0% |
 | 9 | Main Story | 🚧 IN PROGRESS | ~15% |
@@ -44,7 +44,9 @@ This document tracks the implementation status of the complete master developmen
 | 15 | Save System | 🚧 IN PROGRESS | ~40% |
 | 16 | Performance Optimization | ⏳ PENDING | 0% |
 
-**Overall Project Completion: ~30%**
+**Overall Project Completion: ~36% (rough average of phase estimates)**
+
+**Current Focus:** Phase 2 — Starting Gameplay (survival and inventory foundations remain).
 
 **UPDATE THIS TABLE when marking phases complete!**
 
@@ -69,7 +71,7 @@ This document tracks the implementation status of the complete master developmen
 🚧 IN PROGRESS → 🔧 NEEDS WORK
 
 # When all items in a phase are ✅:
-## PHASE 3: EQUIPMENT AND ECONOMY 🚧
+## PHASE 3: EQUIPMENT AND ECONOMY ✅
 
 ### Starter Equipment Handoff ✅
 - **Status:** COMPLETE
@@ -90,6 +92,12 @@ This document tracks the implementation status of the complete master developmen
 - **Scope:** Spend one shovel use per successful excavation, persist condition, prevent use when broken, show low-condition feedback, and add repair service to the upgrade shop.
 - **Validation:** Focused equipment/shop/input/smoke tests: 27 passed; full suite: 163 passed; `git diff --check`: passed.
 - **Follow-up:** Detector durability and the fifth shovel tier remain pending.
+
+### Detector Durability and Repair 🚧
+- **Status:** IN PROGRESS
+- **Scope:** Detector scan uses are persisted; Scan (F4 by default) activates signal audio and visual feedback and spends one use per scan. The upgrade shop repairs the selected tool.
+- **Validation:** Full suite: 165 tests passed; `git diff --check`: passed.
+- **Remaining:** Manual playthrough and detector HUD/shop visual review.
     ↓
 ## PHASE 3: EQUIPMENT AND ECONOMY ✅
 ```
@@ -136,95 +144,134 @@ This document tracks the implementation status of the complete master developmen
 
 ### Game Opening ✅
 - **Status:** COMPLETE
-- **Files:** `game/app.py`
+- **Files:** `game/app.py`, `game/house.py`, `game/narrative.py`
 - **Implemented:**
-  - ✅ Player starts inside home beside bed
-  - ✅ Cabinet interaction to collect Keeper's Crafting Journal
-  - ✅ Opening dialogue system in place
-- **Needs Work:** 🔧 Full "waking up with nothing" opening sequence and initial dialogue
+  - ✅ Confirmed New Game resets progression and starts inside the cottage with no tools
+  - ✅ Player wakes beside the bed; the opening note establishes the storm, lighthouse goal, and danger after dark
+  - ✅ Note directs the player to the field kit beside the chart table before leaving for the beach
+  - ✅ Starter kit remains a separate, reachable pickup that grants and saves the detector and shovel
+  - ✅ Continue and legacy save behavior remain separate from New Game reset behavior
+- **Validation:** `python -m unittest tests.test_house tests.test_new_game tests.test_narrative tests.test_application_smoke` - 36 tests passed; full suite - 187 tests passed.
 
-### Core Progression System ✅
-- **Status:** COMPLETE (Foundation)
+### 2026-12-10 - Codex (GPT-6) - Phase 2: Cottage Wake-Up Opening
+
+**Status Change:** Game Opening IN PROGRESS → COMPLETE; Phase 2 remains in progress.
+
+**Files Changed:**
+- `game/narrative.py` - Added the opening pages that establish waking without gear, the storm-washed note, the lighthouse objective, and the starter-kit location.
+- `game/house.py` - Added a safe starting position at the foot of the bed, used only by the confirmed New Game flow.
+- `game/app.py` - Starts New Game at the bedside and uses the five-page opening dialogue.
+- `tests/test_house.py`, `tests/test_new_game.py`, `tests/test_narrative.py` - Cover the bed spawn, walk from the new spawn to the kit, and opening text.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded the completed opening and remaining Phase 2 work.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_house tests.test_new_game tests.test_narrative tests.test_application_smoke` - 36 tests passed.
+- `python -m unittest discover -s tests` - 187 tests passed.
+- `git diff --check` - passed (line-ending normalization warning only).
+
+**Known Issues/Limitations:**
+- The intro is delivered as typed dialogue over the cottage scene, without a dedicated wake-up animation. Survival stats, water systems, torch, and hotbar remain Phase 2 work.
+
+**Next Suggested Work:**
+- Continue Phase 2 with the core survival stats and persistence foundation.
+
+### Core Progression System 🚧
+- **Status:** IN PROGRESS (saved health/energy foundation and basic recovery are implemented)
 - **Files:** `game/core_progression.py`, `game/app.py`, `game/hud.py`
 - **Implemented:**
-  - ✅ HP and Energy stats with HUD display
-  - ✅ Survival bars rendering
-  - ✅ Water collection and consumption effects
-  - ✅ Seawater negative effects vs clean water restoration
-  - ✅ Bonfire healing (gradual HP regeneration in radius)
-  - ✅ Sleep recovery system
-  - ✅ Save/load integration
-- **Validation:** 140 tests passing
-- **Test File:** `tests/test_core_progression.py`
+  - ✅ Persisted health and energy stats with bounded adjustment APIs
+  - ✅ Health and energy bars in the gameplay HUD
+  - ✅ Successful digs consume energy; zero energy blocks further digging
+  - ✅ Sleeping restores both stats; nearby bonfires restore them gradually
+  - ✅ Confirmed New Game resets survival stats; Continue loads them
+- **Needs Implementation:** Water inventory/hydration effects, gameplay health-damage sources, and broader survival rules.
+- **Validation:** Core progression, sleep, new game, survival HUD, and app tests: 20 passed; full suite: 190 passed.
 
-### Six-Slot Hotbar ✅
-- **Status:** COMPLETE (Foundation)
-- **Files:** `game/core_progression.py`, `game/hud.py`, `game/app.py`
-- **Implemented:**
-  - ✅ Six numbered slots (1-6 keyboard selection)
-  - ✅ Selected slot highlighting
-  - ✅ Item icons and quantities displayed
-  - ✅ Hotbar HUD rendering
-- **Needs Work:** 🔧 Equipment durability display, torch lifespan indicator, mouse wheel cycling
+### 2026-12-10 - Codex (GPT-6) - Phase 2: Health and Energy Foundation
 
-### Crafting System ✅
-- **Status:** COMPLETE (Foundation)
-- **Files:** `game/core_progression.py`, `game/app.py`, `game/hud.py`, `game/house.py`
-- **Implemented:**
-  - ✅ Workbench interaction (E key when nearby)
-  - ✅ Crafting journal/recipe discovery system
-  - ✅ Crafting interface showing recipes and requirements
-  - ✅ Material consumption on successful craft
-  - ✅ Initial recipes: Torch (wood + stone), Bonfire (3 planks)
-  - ✅ Recipe validation and ingredient checking
-- **Needs Work:** 🔧 Expanded recipe catalog, blueprint system, station-specific crafting
+**Status Change:** Core Progression PENDING → IN PROGRESS; Phase 2 remains in progress.
 
-### Torch System ✅
-- **Status:** COMPLETE (Foundation)
-- **Files:** `game/core_progression.py`, `game/app.py`
-- **Implemented:**
-  - ✅ Torch crafting from wood + stone
-  - ✅ 8-minute active lifespan tracking
-  - ✅ Timer only decreases while equipped and lit
-  - ✅ Torch extinguishes at zero lifespan
-  - ✅ Save/load persistence
-- **Needs Work:** 🔧 Visual flame animation, particles, warm amber lighting, handheld sprite animation
+**Files Changed:**
+- `game/core_progression.py` - Added saved health/energy state, validated damage/heal/consume/restore APIs, sleep recovery, and New Game reset.
+- `game/app.py` - Integrated New Game reset, sleep restoration, five energy per successful dig, exhaustion feedback, bonfire recovery, and save points.
+- `game/hud.py` - Added health and energy bars.
+- `tests/test_core_progression.py`, `tests/test_survival.py`, `tests/test_new_game.py`, `tests/test_house.py`, `tests/test_controls.py`, `tests/test_application_smoke.py` - Covered save/load, bounds, resets, HUD, sleep recovery, and isolated app save paths.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded the Phase 2 increment and remaining survival requirements.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_house.HouseTests.test_app_sleep_cancel_confirm_progress_and_monster_safety tests.test_new_game tests.test_core_progression tests.test_survival` - 20 tests passed.
+- `python -m unittest discover -s tests` - 190 tests passed.
+- `git diff --check` - passed (line-ending normalization warning only).
+
+**Known Issues/Limitations:**
+- Health damage has an API but no current gameplay hazard applies it; water/hydration remains unimplemented. Rest at bonfires or sleep to restore energy after digging.
+
+**Next Suggested Work:**
+- Add the water/hydration inventory and collection/consumption loop, then connect health damage to gameplay hazards.
+
+### Six-Slot Hotbar ⏳
+- **Status:** PENDING (no six-slot inventory or hotbar implementation found in the current game code)
+- **Needs Implementation:** Slot inventory, selection/highlighting, item icons and quantities, number-key selection, and mouse-wheel cycling.
+
+### Crafting System 🚧
+- **Status:** IN PROGRESS (the cottage workbench supports the Phase 3 shovel recipe; a general recipe system is not present)
+- **Implemented:** Shovel crafting consumes one plank and three metal scraps at the workbench.
+- **Needs Implementation:** General recipe discovery, recipe UI, material validation/consumption across recipes, and station-specific crafting.
+
+### Torch System ⏳
+- **Status:** PENDING (no torch item, lifespan, or equipped-light behavior found in the current game code)
+- **Needs Implementation:** Torch crafting, active lifespan, equipped/light state, visuals, and save persistence.
 
 ### Bonfire ✅
-- **Status:** COMPLETE (Foundation)
-- **Files:** `game/bonfire.py`, `game/core_progression.py`, `game/world.py`
+- **Status:** COMPLETE (run-local driftwood gathering, placement, fuel, protection, and lighting)
+- **Files:** `game/bonfire.py`, `game/app.py`, `game/world.py`
 - **Implemented:**
-  - ✅ Crafting recipe (3 planks)
-  - ✅ Placement system
-  - ✅ Gradual HP healing within radius
-  - ✅ Animated flames and ember sparks
-  - ✅ Warm localized lighting
-- **Needs Work:** 🔧 Fuel system (if designed), clearer fuel status display
+  - ✅ Gather driftwood and build/refuel fires
+  - ✅ Placement system with a four-fire limit
+  - ✅ Animated flames, embers, and warm localized lighting
+  - ✅ Fuel timer and nearby protection from night creatures
+- **Needs Work:** Integration with a player health/recovery system, which is not present in this checkout.
 
-### Flashlight ⏳
-- **Status:** PENDING
-- **Requirements:**
-  - Purchasable from SHOP (not starting equipment)
-  - F key toggle
-  - V-shaped forward-facing beam (NOT circular halo)
-  - Warm amber light
-  - Proper directional lighting
-  - Battery/condition system
-- **Critical:** NO circular player halo allowed
-
-### Water and Survival Systems 🚧
-- **Status:** IN PROGRESS
+### Flashlight ✅
+- **Status:** COMPLETE (shop purchase, configurable toggle, rechargeable battery, and warm directional cone are implemented)
 - **Implemented:**
-  - ✅ Water effects (clean water restores energy, seawater harms)
-  - ✅ Energy consumption tracking
-  - ✅ Water item types in core progression
+  - ✅ Purchasable from the Supply Shop; not starting equipment
+  - ✅ Configurable toggle (L by default)
+  - ✅ Forward-facing cone reveals the environment with no circular player halo
+  - ✅ Warm amber illumination inside the beam
+  - ✅ Battery charge and rechargeable packs
+- **Validation:** `python -m unittest tests.test_night tests.test_application_smoke` - 23 tests passed; full suite - 185 tests passed.
+
+### 2026-12-10 - Codex (GPT-6) - Phase 2: Flashlight Beam Refinement
+
+**Status Change:** Phase 2 flashlight IN PROGRESS → COMPLETE; Phase 2 overall remains in progress.
+
+**Files Changed:**
+- `game/day_night.py` - Removed the circular player light, retained the facing-direction cone, and added cached warm amber falloff inside the cone.
+- `tests/test_night.py` - Added coverage that the cone warms/reveals its forward area while leaving the surrounding halo dark.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Corrected Phase 2 inventory/survival status and recorded this milestone.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_night tests.test_application_smoke` - 23 tests passed.
+- `python -m unittest discover -s tests` - 185 tests passed.
+- `git diff --check` - passed (line-ending normalization warning only).
+
+**Known Issues/Limitations:**
+- The beam uses four cardinal directions; smooth rotation, adjustable range/width, and obstacle occlusion remain Phase 6 refinements.
+
+**Next Suggested Work:**
+- Continue Phase 2 by implementing the missing core progression and hotbar foundations.
+
+### Water and Survival Systems ⏳
+- **Status:** PENDING (no player health/energy/water inventory or consumption system found in the current checkout)
 - **Needs Implementation:**
-  - ⏳ Coconut shell containers (findable, collectible)
-  - ⏳ Solar Still crafting and placement
-  - ⏳ Solar Still production mechanics (seawater → freshwater over time)
-  - ⏳ Visible production progress
-  - ⏳ Shallow water wading and drowning sequence
-  - ⏳ Fainting system (preserves mission items, returns home)
+  - ⏳ Clean-water and seawater effects, plus energy consumption
+  - ⏳ Water containers and Solar Still crafting/production
+  - ⏳ Shallow-water wading, drowning, and fainting/return-home behavior
+  - ⏳ Persistence that protects mission items during fainting
 
 ### House Interior Redesign 🚧
 - **Status:** IN PROGRESS
@@ -234,7 +281,7 @@ This document tracks the implementation status of the complete master developmen
   - ✅ Workbench interaction point
 - **Needs Implementation:**
   - ⏳ Detailed furniture layout (bed, bedside table, desk, chair, chest)
-  - ⏳ Closet/Boutique interaction (moved from market booth)
+  - ✅ Closet interaction and wardrobe access moved from the market to the cottage
   - ⏳ Detailed wooden walls with beams and decorations
   - ⏳ Windows with curtains
   - ⏳ Shelves, paintings, photographs
@@ -244,7 +291,7 @@ This document tracks the implementation status of the complete master developmen
 
 ---
 
-## PHASE 3: EQUIPMENT AND ECONOMY 🚧
+## PHASE 3: EQUIPMENT AND ECONOMY ✅
 
 ### Input Manager ✅
 - **Status:** COMPLETE (Foundation)
@@ -258,85 +305,276 @@ This document tracks the implementation status of the complete master developmen
 - **Validation:** 102 tests passing
 - **Test File:** `tests/test_input_manager.py`
 
-### Tidefinder ⏳
-- **Status:** PENDING (Critical Equipment)
+### Tidefinder ✅
+- **Status:** COMPLETE
 - **Requirements:**
-  - NOT owned at game start (discovered through exploration)
-  - Audio beeps, visual indicators, proximity feedback
-  - Signal intensity changes with distance (NO manual mode selection)
-  - Five permanent upgrade tiers (Mk. I through Mk. V)
-  - Detection radius: 5→7→9→12→15 tiles
-  - Upgrade costs: Starting→350→800→1500→2600 coins
-  - Durability system (1 use per completed scan)
-  - Cave Easter egg: strange distorted signals near sealed cave
-  - Works with Tideglass Lens for advanced detection
+  - ✅ Not owned in New Game until collected from the cottage starter kit
+  - ✅ Audio beeps, visual indicators, and proximity feedback
+  - ✅ Signal intensity changes with distance without manual signal modes
+  - ✅ Five permanent upgrade tiers (Mk. I through Mk. V)
+  - ✅ Detection radius: 5→7→9→12→15 tiles
+  - ✅ Upgrade costs: Starting→350→800→1500→2600 coins
+  - ✅ Durability system (one use per scan activation)
+  - ✅ Cave Easter egg: distorted audio signal near the unopened Sealed Passage
+  - ✅ Optional Tideglass Lens unlocks directional target guidance at Mk. V
 
-### Shovel 🚧
-- **Status:** IN PROGRESS (Critical Equipment)
+### Shovel ✅
+- **Status:** COMPLETE (workbench crafting, five tiers, timed digging, held tool, terrain effort, and repairs)
 - **Requirements:**
-  - Craftable at workbench (planks + 3 metal scraps)
-  - Five upgrade tiers with exact progression:
+  - ✅ Craftable at the cottage workbench using 1 plank and 3 metal scraps
+  - ✅ Five tier progression values, prices, and uses are implemented:
     1. Basic: 6 sec dig, 25 uses
     2. Reinforced: 5 sec, 35 uses (250 coins)
     3. Steel: 4 sec, 45 uses (550 coins)
     4. Tempered: 3 sec, 60 uses (1000 coins)
     5. Precision: 2 sec, 75 uses (1800 coins)
-  - Left-click once initiates full dig animation
-  - Character turns toward target, strikes ground, retrieves item
-  - Visibly held in hand with proper alignment
-  - Ground difficulty variations (soft/wet/compacted/rocky sand)
+  - ✅ Dig action runs a complete timed animation and retrieves on completion
+  - ✅ Character faces the nearest buried target and visibly holds the shovel while digging
+  - ✅ Ground effort varies across wet, soft, compacted, and rocky regions
   - ✅ Durability: one use per successful excavation, persisted across saves
   - ✅ Empty shovel is unusable; HUD warns at or below 20% condition
   - ✅ Repair at UPGRADE booth, priced by tier and missing uses
+  - ✅ Crafting the shovel at the workbench from planks and three metal scraps
 
-### Equipment Durability System 🚧
-- **Status:** IN PROGRESS (Shovel complete; detector pending)
+### Equipment Durability System ✅
+- **Status:** COMPLETE (shovel and detector durability; other equipment progression is tracked separately)
 - **Requirements:**
   - ✅ Visible shovel condition in gameplay HUD and UPGRADE booth
   - ✅ Low-condition warning at 20%; unusable at 0% without deleting the tool
   - ✅ Repair at UPGRADE booth; cost scales with tier and missing uses
   - ✅ Repairs restore full condition and are cheaper than the next shovel upgrade
   - ✅ Shovel upgrades and condition persist in existing save format
-  - ⏳ Add detector scan actions, durability, and repairs
+  - ✅ Explicit detector scan action, 25-use durability, persistence, HUD/shop condition, and repair pricing
 
-### Shop System 🚧
-- **Status:** IN PROGRESS
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Detector Durability and Controls Fixes
+
+**Status Change:** Equipment durability system IN PROGRESS → COMPLETE; Phase 3 remains in progress.
+
+**Files Changed:**
+- `game/upgrades.py`, `game/app.py`, `game/hud.py`, `game/input_manager.py`, `game/menus.py`
+- `tests/test_equipment.py`, `tests/test_input_manager.py`, `tests/test_controls.py`
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md`
+
+**Implemented:**
+- Added a configurable Detector Scan action (F4 by default), which spends one detector use per activation.
+- Persisted detector condition, blocked scans at zero, displayed condition in the HUD and upgrade booth, and added booth repair with cost based on missing uses.
+- Kept older upgrade saves and settings without detector fields/actions compatible by applying full condition/default scan binding.
+- Fixed the controls restore-default navigation test after adding the scan row, and moved controls buttons below the final action row.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_input_manager tests.test_controls tests.test_equipment tests.test_application_smoke` - 29 tests passed.
+- `python -m unittest discover -s tests` - 169 tests passed.
+- `git diff --check` - passed (Git reported line-ending normalization warnings only).
+- No interactive desktop playthrough was performed.
+
+**Known Issues/Limitations:**
+- Full Tidefinder progression, the fifth shovel tier, and manual desktop playtesting remain future work.
+
+**Next Suggested Work:**
+- Continue Phase 3 with remaining equipment tiers and Tidefinder progression.
+
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Complete Shovel Tier Progression
+
+**Status Change:** Five-tier shovel economy IN PROGRESS → COMPLETE; shovel feature remains IN PROGRESS for crafting, animation, held tool art, and terrain difficulty.
+
+**Files Changed:**
+- `game/upgrades.py` - Implemented the documented five shovel tiers with 6/5/4/3/2 second dig times, 250/550/1000/1800 coin upgrade costs, and 25/35/45/60/75 uses.
+- `game/hud.py` - Clarified that R repairs the selected tool.
+- `tests/test_equipment.py` - Covered each tier and save persistence at the fifth tier; aligned legacy durability coverage with the 250-coin second tier.
+- `tests/test_application_smoke.py` - Kept the app-loop test fast with a fixture-only dig duration while leaving live upgrade data unchanged.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded the completed tier progression and outstanding shovel work.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_equipment tests.test_application_smoke tests.test_marketplace` - 21 tests passed.
+- `python -m unittest discover -s tests` - 170 tests passed.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- Shovel crafting, full dig animation, held shovel artwork, and ground difficulty variations are still pending. No interactive desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Continue Phase 3 with shovel crafting/visual behavior or Tidefinder progression.
+
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Tidefinder Upgrade Progression
+
+**Status Change:** Tidefinder PENDING → IN PROGRESS; tier economy, range scaling, and scan feedback are implemented, with cave/lens discovery features remaining.
+
+**Files Changed:**
+- `game/upgrades.py` - Added five range tiers (5/7/9/12/15 tiles) and the documented upgrade prices (350/800/1500/2600 coins); expose range in world pixels to signal systems.
+- `game/app.py` - Pass the active Tidefinder range to the detector audio and visual feedback.
+- `tests/test_equipment.py` - Check all detector tier values, costs, derived signal ranges, and tier-five save persistence.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Updated handoff status.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_equipment tests.test_watch tests.test_night tests.test_application_smoke` - 38 tests passed.
+- `python -m unittest discover -s tests` - 171 tests passed.
+- `python -m unittest tests.test_equipment` after the Tidefinder Mk. I-V shop label update - 10 tests passed.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- Distorted cave signal and Tideglass Lens interaction remain unimplemented. No interactive playthrough was performed.
+
+**Next Suggested Work:**
+- Implement the cave signal and lens interaction, or continue the remaining shovel crafting/visual systems.
+
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Cave Signal and Digging Feedback
+
+**Status Change:** Tidefinder cave signal and shovel digging feedback requirements IN PROGRESS → COMPLETE; Phase 3 remains in progress.
+
+**Files Changed:**
+- `game/world.py` - Detects the anomaly only near an unlocked, unopened Sealed Passage.
+- `game/audio.py` - Adds a generated, irregular low tone for the cave signal; audio remains optional.
+- `game/app.py` - Connects detector scans to the anomaly cue and applies each treasure's ground effort multiplier.
+- `game/treasure.py` - Assigns wet, soft, compacted, and rocky sand by world region and defines their dig-time multipliers.
+- `game/animation.py`, `game/player.py` - Turn the player toward the target while the existing digging pose and held shovel render.
+- `tests/test_watch.py`, `tests/test_locations.py`, `tests/test_equipment.py` - Cover distorted audio selection, cave signal range/open state, terrain effort, and target-facing dig animation.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded completion of these specific requirements and remaining Phase 3 work.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_equipment tests.test_watch tests.test_locations tests.test_application_smoke` - 34 tests passed.
+- `python -m unittest discover -s tests` - 175 tests passed.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- Tideglass Lens interaction and workbench shovel crafting remain. No interactive desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Continue Phase 3 with workbench crafting and remaining shop/wardrobe requirements.
+
+### Shop System ✅
+- **Status:** COMPLETE
 - **Files:** `game/hud.py` (SELL interface renamed from TREASURE EXCHANGE)
 - **Implemented:**
   - ✅ SELL booth functional
   - ✅ Protected mission items cannot be sold
   - ✅ Reserved quantity system for mission materials
-- **Needs Implementation:**
-  - ⏳ SHOP booth (flashlights, batteries, supplies, materials, containers)
-  - ⏳ UPGRADE booth (Tidefinder, Shovel, future equipment upgrades)
-  - ⏳ Proper booth architecture (roofs, awnings, counters, signs, merchandise)
-  - ⏳ NPC vendors at each booth
-  - ⏳ Shop hours and NPC schedules
+  - ✅ Supply Shop upgrades, tool repair, and purchase of planks/metal scraps
+  - ✅ Three market counters, named vendors, and marketplace opening/closing hours
+- **Implemented:**
+  - ✅ Supply catalog: flashlight, rechargeable battery packs, field repair kits, dry bags, planks, and metal scraps
+  - ✅ Separate Supply Shop and Upgrade Booth screens; vendors follow marketplace opening/closing hours
 
-### Boutique / Customization ⏳
-- **Status:** PENDING
+### Boutique / Customization ✅
+- **Status:** COMPLETE
 - **Requirements:**
-  - Moved from market booth to closet inside player's house
-  - E interaction to open
-  - Hairstyles, hair colors, clothing, accessories
-  - Cosmetic outfits and equipment appearances
-  - No unfair gameplay advantages
-  - Visual updates to player sprite
-  - Purchase with coins
+  - ✅ Wardrobe accessed from the closet inside the player's house
+  - ✅ Interactable wardrobe UI with category and item selection
+  - ✅ Hairstyles, hair colors, clothing, accessories, and backpacks
+  - ✅ Cosmetic-only benefits; purchases use coins
+  - ✅ Equipped cosmetics update the player sprite
+
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Workbench Shovel Crafting
+
+**Status Change:** Shovel workbench recipe IN PROGRESS → COMPLETE; Phase 3 remains in progress.
+
+**Files Changed:**
+- `game/upgrades.py` - Added persisted material inventory, material purchases, legacy-save defaults, and the 1-plank/3-scrap shovel recipe.
+- `game/house.py` - Added a reachable workbench interaction zone at the cottage field table.
+- `game/app.py` - Added the workbench prompt/crafting interaction and Supply Shop purchases by mouse or number keys.
+- `game/hud.py` - Added material balances, two purchase buttons, and keyboard hints to the Supply Shop.
+- `tests/test_equipment.py`, `tests/test_house.py` - Covered material purchase/save/craft behavior, older-save defaults, and workbench reachability.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Updated the Phase 3 handoff.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_house tests.test_equipment tests.test_marketplace tests.test_application_smoke` - 45 tests passed.
+- `python -m unittest discover -s tests` - 177 tests passed.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- Materials can be purchased at the Supply Shop; beach salvage gathering is not implemented. Tideglass Lens interaction and moving the wardrobe into the cottage closet remain. No desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Finish the remaining Phase 3 shop inventory and Tideglass Lens integration, then move customization to the home closet.
+
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Tideglass Lens and Home Wardrobe
+
+**Status Change:** Tidefinder Lens integration and Boutique/Customization IN PROGRESS → COMPLETE; Phase 3 remains in progress.
+
+**Files Changed:**
+- `game/upgrades.py` - Persisted Tideglass Lens ownership and gated its one-time purchase on owning a Mk. V Tidefinder.
+- `game/detector_indicator.py` - Added a bearing line and endpoint marker to the scan indicator when the Lens is installed and treasure is in range.
+- `game/app.py`, `game/hud.py` - Added Lens purchase actions in the Upgrade booth and moved wardrobe access to the home closet; the old market boutique directs players home.
+- `game/house.py` - Added closet furniture, collision, and a reachable interaction area.
+- `game/world.py`, `game/npcs.py` - Renamed the third market stall/vendor as the Upgrade Booth.
+- `tests/test_equipment.py`, `tests/test_house.py` - Covered Lens prerequisites/persistence and closet approach reachability.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Updated Phase 3 status and follow-up.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_house tests.test_controls tests.test_equipment tests.test_marketplace tests.test_application_smoke` - 56 tests passed before the final Lens change.
+- `python -m unittest discover -s tests` - 179 tests passed after all changes.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- The Supply Shop still lacks flashlights, batteries, survival supplies, and containers. Supply and Upgrade booths currently open the shared shop interface. No manual desktop playthrough was performed.
+
+**Next Suggested Work:**
+- Add the remaining Supply Shop catalog and separate its view from the Upgrade booth, then re-audit Phase 3 completion criteria.
 
 ---
 
+### 2026-12-10 - Codex (GPT-6) - Phase 3: Supply Shop and Flashlight
+
+**Status Change:** Supply Shop IN PROGRESS → COMPLETE; all tracked Phase 3 requirements are complete.
+
+**Files Changed:**
+- `game/app.py`, `game/hud.py` - Added separate Supply Shop and Upgrade Booth views, purchase handling, flashlight toggle/charge integration, HUD status, and periodic charge persistence.
+- `game/upgrades.py` - Added flashlight ownership and charge, battery packs, field repair kits, dry bag capacity, and saved supply purchases.
+- `game/input_manager.py`, `game/menus.py`, `game/item_art.py` - Added configurable flashlight control (L by default), control label, and flashlight icon.
+- `game/day_night.py` - Made the player directional light conditional on flashlight activation.
+- `tests/test_equipment.py`, `tests/test_controls.py` - Covered supply purchases, charge/dry-bag persistence, field repairs, and the additional control row.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded Phase 3 completion and handoff state.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_equipment tests.test_controls tests.test_input_manager tests.test_night tests.test_application_smoke` - 58 tests passed.
+- `python -m unittest discover -s tests` - 182 tests passed.
+- `git diff --check` - passed (line-ending normalization warnings only).
+
+**Known Issues/Limitations:**
+- No interactive desktop playthrough was performed. Supply materials remain coin-purchased; beach salvage gathering is not part of the active Phase 3 checklist.
+
+**Next Suggested Work:**
+- Begin Phase 4: World Construction.
+
 ## PHASE 4: WORLD CONSTRUCTION 🚧
 
-### Havenreach Island Expansion ⏳
-- **Status:** PENDING (Critical)
-- **Current:** Small basic map
+### 2026-12-10 - Codex (GPT-6) - Phase 4: Tide-Dependent Coastal Pools
+
+**Status Change:** Phase 4 PENDING → IN PROGRESS (~5%); tide-pool landmark work is implemented, while island expansion remains active.
+
+**Files Changed:**
+- `game/world.py` - Added three intentionally placed shoreline pools, a semidiurnal tide calculation, visible high/low water changes, and low-tide crab/shell details.
+- `game/app.py` - Updates the pool state from the in-game clock.
+- `tests/test_locations.py` - Covers tide extrema, rising/falling phases, pool placement count, and invalid hours.
+- `DEVELOPMENT_PROGRESS.md`, `AI_CONTEXT.md` - Recorded the Phase 4 start and remaining work.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_locations tests.test_application_smoke` - 17 tests passed.
+- `python -m unittest discover -s tests` - 184 tests passed.
+- `git diff --check` - passed (line-ending normalization warning only).
+
+**Known Issues/Limitations:**
+- Tide-pool creatures are visual scenery, not collectible or interactive. Other Phase 4 locations, including Boat Cove and The Wayward, remain unimplemented.
+
+**Next Suggested Work:**
+- Continue Havenreach expansion with the damaged Wayward boat and its staged restoration system.
+
+### Havenreach Island Expansion 🚧
+- **Status:** IN PROGRESS (Critical)
+- **Current:** Small basic map with three new tide-dependent pools
 - **Required:** Much larger hand-designed world with recognizable landmarks
 - **Locations Needed:**
   - Player's home (coastal wooden house with yard, path)
   - Beach Market (3 booths: SELL, SHOP, UPGRADE)
   - Boat Cove (The Wayward - damaged boat on eastern shore)
-  - Tide Pools (coastal pools with marine life, tide-dependent)
+  - ✅ Tide Pools (three fixed coastal pools; waterline and exposed marine life respond to the tide)
   - Shipwreck Cove (salvage location, cargo, debris)
   - Northern Grasslands (large inland region, wildlife, clearings)
   - Sealed Cave (secluded entrance, massive stones, ancient markings)
@@ -455,20 +693,15 @@ This document tracks the implementation status of the complete master developmen
   - ✅ Time-based progression
 - **Needs Refinement:** 🔧 More distinct lighting per time (golden sunset, blue night, warm morning)
 
-### Flashlight V-Shaped Beam ⏳
-- **Status:** PENDING (Critical)
-- **Requirements:**
-  - Directional forward-facing V-shaped or fan-shaped beam
-  - Narrow origin near player, expanding outward
-  - Correct facing direction with smooth rotation
-  - Adjustable range and width
-  - Bright center with soft edges
-  - Natural distance falloff
-  - Warm amber illumination
-  - Actual environmental illumination inside beam
-  - Light occlusion from walls/obstacles where practical
-  - **CRITICAL:** NO circular halo, NO round disk, NO radial spotlight, NO combining circular + beam
-  - Use cached polygonal mask or cone texture with alpha falloff
+### Flashlight V-Shaped Beam 🚧
+- **Status:** IN PROGRESS (core directional warm cone is implemented; advanced controls and occlusion remain)
+- **Implemented:**
+  - ✅ Facing-direction cone with cached alpha falloff
+  - ✅ Warm amber illumination reveals the environment inside the cone
+  - ✅ No circular halo around the player
+- **Remaining:**
+  - ⏳ Smooth rotation and adjustable range/width
+  - ⏳ Practical occlusion from walls and obstacles
 
 ### Local Light Sources 🚧
 - **Status:** IN PROGRESS
@@ -1026,26 +1259,21 @@ This document tracks the implementation status of the complete master developmen
 
 ## IMPLEMENTATION PRIORITY GUIDE
 
-### IMMEDIATE (Phase 1-3 Completion)
-1. Remove starting equipment (Tidefinder, Shovel, Flashlight)
-2. Implement "waking up with nothing" opening dialogue
-3. Gate Day/Time HUD behind Captain's Stopped Watch discovery
-4. Add beach material gathering nodes (wood, stone)
-5. Implement Tidefinder discovery and ownership system
-6. Implement Shovel crafting and upgrade system
-7. Implement Flashlight purchase and V-SHAPED beam (remove circular halo)
-8. Complete equipment durability and repair system
-9. Implement SHOP and UPGRADE booths with purchase mechanics
-10. Complete house interior redesign with Boutique closet
+### IMMEDIATE (Phase 2: Starting Gameplay)
+1. Add water collection, storage, and hydration effects.
+2. Implement the six-slot hotbar and item selection.
+3. Add the torch item, crafting flow, active lifespan, and save persistence.
+4. Connect health damage to gameplay hazards and finish survival rules.
+5. Expand general crafting beyond the current shovel workbench recipe.
 
 ### HIGH PRIORITY (Phase 4-6)
-1. Expand Havenreach Island map (critical - world too small)
-2. Create all major locations (Boat Cove, Sealed Cave, Tide Pools, Shipwreck, Grasslands)
-3. Place The Wayward (damaged boat)
-4. Implement Sealed Cave entrance with interaction
+1. Expand Havenreach Island map (critical - world too small).
+2. Build out major locations (Boat Cove, Sealed Cave, Shipwreck, and Grasslands); tide pools are implemented.
+3. Place The Wayward (damaged boat) and implement its restoration stages.
+4. Implement the Sealed Cave entrance and interaction.
 5. Implement Tidefinder cave Easter egg (distorted signals)
 6. Complete player character animations with held equipment
-7. Replace flashlight with proper V-shaped directional beam
+7. Refine the flashlight beam with smooth facing, adjustable dimensions, and obstacle occlusion.
 8. Implement drowning system and shallow water
 9. Implement fainting system
 10. Implement Solar Still crafting and production
@@ -1138,8 +1366,8 @@ The game rewards patience, observation, preparation, exploration, crafting, disc
 ---
 
 **Document Version:** 1.0  
-**Last Updated:** 2026-12-08  
-**Next Major Milestone:** Complete Phase 3 (Equipment Economy) and Phase 4 (World Expansion)
+**Last Updated:** 2026-12-10
+**Next Major Milestone:** Complete Phase 2 survival and inventory foundations, then continue Phase 4 world expansion and Wayward restoration.
 
 ---
 
@@ -1182,6 +1410,24 @@ The game rewards patience, observation, preparation, exploration, crafting, disc
 ---
 
 ## COMPLETED WORK LOG
+
+### 2026-12-10 - Codex (GPT-6) - Progress tracker refresh and publication
+
+**Status:** Refreshed priorities and milestone text to match the current checkout; Phase 2 remains in progress, Phase 3 is complete, and Phase 4 has started.
+
+**Files Changed:**
+- `DEVELOPMENT_PROGRESS.md` - Removed stale Phase 1-3 tasks from the immediate list, recorded current Phase 2 needs, and refreshed the next milestone date and wording.
+- `AI_CONTEXT.md` - Appended this handoff.
+
+**Validation:**
+- `git diff --check` - pending.
+- Existing implementation validation is recorded in the Phase 2 and Phase 4 entries above; no tests were run for this documentation and publishing task.
+
+**Known Issues/Limitations:**
+- Phase 2 water, hotbar, torch, and broader survival systems remain incomplete. Phase 4 still needs island expansion and the Wayward restoration feature.
+
+**Next Suggested Work:**
+- Continue the Phase 2 survival and inventory foundations, then build out Phase 4 locations and boat restoration.
 
 ### 2026-12-09 - Codex (GPT-6) - Phase 3: Shovel Durability and Repair
 

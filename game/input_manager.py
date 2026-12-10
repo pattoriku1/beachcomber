@@ -13,6 +13,8 @@ class Action(str, Enum):
     MOVE_DOWN = "move_down"
     INTERACT = "interact"
     DIG = "dig"
+    SCAN = "scan"
+    TOGGLE_FLASHLIGHT = "toggle_flashlight"
     OPEN_MAP = "open_map"
     TOGGLE_MINIMAP = "toggle_minimap"
     TOGGLE_DEBUG = "toggle_debug"
@@ -29,6 +31,8 @@ CONTROL_ACTIONS = (
     Action.MOVE_DOWN,
     Action.INTERACT,
     Action.DIG,
+    Action.SCAN,
+    Action.TOGGLE_FLASHLIGHT,
     Action.OPEN_MAP,
     Action.TOGGLE_MINIMAP,
     Action.OPEN_INVENTORY,
@@ -45,6 +49,8 @@ DEFAULT_KEY_BINDINGS = {
     Action.MOVE_DOWN: (pygame.K_s, pygame.K_DOWN),
     Action.INTERACT: (pygame.K_e,),
     Action.DIG: (pygame.K_SPACE,),
+    Action.SCAN: (pygame.K_F4,),
+    Action.TOGGLE_FLASHLIGHT: (pygame.K_l,),
     Action.OPEN_MAP: (pygame.K_TAB,),
     Action.TOGGLE_MINIMAP: (pygame.K_m,),
     Action.TOGGLE_DEBUG: (pygame.K_F3,),
@@ -179,11 +185,19 @@ def serialize_key_bindings(bindings):
 def deserialize_key_bindings(data):
     """Decode and validate the optional key-binding settings section."""
     action_names = {action.value: action for action in Action}
-    if not isinstance(data, dict) or set(data) != set(action_names):
+    legacy_names = set(action_names) - {Action.SCAN.value}
+    older_names = legacy_names - {Action.TOGGLE_FLASHLIGHT.value}
+    if not isinstance(data, dict) or set(data) not in (
+        set(action_names),
+        legacy_names,
+        older_names,
+    ):
         raise ValueError("The saved key bindings have an invalid format.")
 
-    bindings = {}
+    bindings = dict(DEFAULT_KEY_BINDINGS)
     for name, action in action_names.items():
+        if name not in data:
+            continue
         keys = data[name]
         if not isinstance(keys, list) or not all(
             type(key) is int for key in keys

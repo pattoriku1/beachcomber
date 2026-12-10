@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -16,6 +17,7 @@ from game import app as beachcomber_app
 from game import settings
 from game.bonfire import BonfireSystem
 from game.collection import CollectionBook
+from game.core_progression import CoreProgression
 from game.customization import CosmeticWardrobe
 from game.day_night import DayNightCycle
 from game.house import HouseProgress
@@ -154,7 +156,20 @@ class ApplicationSmokeTests(unittest.TestCase):
                 return cycle
 
             def store_factory(store_class, filename):
-                return lambda: store_class(save_root / filename)
+                def create_store():
+                    store = store_class(save_root / filename)
+                    if store_class is UpgradeManager:
+                        # Keep the app-loop smoke test fast; tier timing and
+                        # progression are covered by the equipment tests.
+                        current_upgrade = store.current_upgrade
+                        store.current_upgrade = lambda key: (
+                            SimpleNamespace(level=1, value=0.3, price=0)
+                            if key == "shovel"
+                            else current_upgrade(key)
+                        )
+                    return store
+
+                return create_store
 
             class Clock:
                 def __init__(self):
@@ -328,6 +343,7 @@ class ApplicationSmokeTests(unittest.TestCase):
 
             stores = (
                 ("CollectionBook", CollectionBook, "collection.json"),
+                ("CoreProgression", CoreProgression, "core_progression.json"),
                 ("StoryJournal", StoryJournal, "story.json"),
                 ("UpgradeManager", UpgradeManager, "upgrades.json"),
                 ("CosmeticWardrobe", CosmeticWardrobe, "cosmetics.json"),

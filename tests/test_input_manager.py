@@ -4,7 +4,13 @@ import unittest
 
 import pygame
 
-from game.input_manager import Action, InputManager
+from game.input_manager import (
+    Action,
+    DEFAULT_KEY_BINDINGS,
+    InputManager,
+    deserialize_key_bindings,
+    serialize_key_bindings,
+)
 
 
 class InputManagerTests(unittest.TestCase):
@@ -22,6 +28,14 @@ class InputManagerTests(unittest.TestCase):
 
         self.assertEqual(event.pressed_actions, {Action.INTERACT})
         self.assertTrue(self.input_manager.is_held(Action.INTERACT))
+
+    def test_legacy_saved_bindings_default_the_new_scan_action(self):
+        legacy = serialize_key_bindings(DEFAULT_KEY_BINDINGS)
+        legacy.pop(Action.SCAN.value)
+
+        restored = deserialize_key_bindings(legacy)
+
+        self.assertEqual(restored, DEFAULT_KEY_BINDINGS)
 
     def test_gameplay_keys_map_to_their_actions(self):
         bindings = (

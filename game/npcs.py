@@ -367,7 +367,7 @@ class ShopkeeperManager:
         ),
         (
             "Lulu",
-            "Come see the latest sunny beach looks!",
+            "Need a better tool? I can help with upgrades.",
             (246, 202, 164),
             (144, 84, 66),
             (203, 108, 126),

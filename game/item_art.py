@@ -6,7 +6,7 @@ import pygame
 
 
 ICON_SIZE = 32
-ITEM_IDS = ("shovel", "backpack", "detector", "bonfire")
+ITEM_IDS = ("shovel", "backpack", "detector", "bonfire", "flashlight")
 
 
 def _draw_shovel(surface):
@@ -66,6 +66,14 @@ def _draw_bonfire(surface):
     )
 
 
+def _draw_flashlight(surface):
+    pygame.draw.rect(surface, (77, 91, 91), (8, 12, 17, 9), border_radius=3)
+    pygame.draw.rect(surface, (158, 173, 158), (5, 13, 7, 7))
+    pygame.draw.rect(surface, (221, 204, 129), (2, 14, 4, 5))
+    pygame.draw.line(surface, (52, 62, 62), (14, 19), (12, 26), 5)
+    pygame.draw.line(surface, (111, 124, 107), (14, 19), (12, 25), 2)
+
+
 @lru_cache(maxsize=len(ITEM_IDS))
 def _item_icon(item_id):
     if item_id not in ITEM_IDS:
@@ -77,6 +85,7 @@ def _item_icon(item_id):
         "backpack": _draw_backpack,
         "detector": _draw_detector,
         "bonfire": _draw_bonfire,
+        "flashlight": _draw_flashlight,
     }
     draw_functions[item_id](surface)
     return surface

@@ -17,6 +17,7 @@ import pygame
 from game import app as beachcomber_app
 from game import settings
 from game.collection import CollectionBook
+from game.core_progression import CoreProgression
 from game.customization import CosmeticWardrobe
 from game.house import HouseProgress
 from game.input_manager import (
@@ -361,6 +362,7 @@ class KeyboardBindingTests(unittest.TestCase):
             save_root = Path(folder)
             paths = {
                 "collection": save_root / "collection.json",
+                "core_progression": save_root / "core_progression.json",
                 "house": save_root / "house.json",
                 "story": save_root / "story.json",
                 "upgrades": save_root / "upgrades.json",
@@ -385,7 +387,7 @@ class KeyboardBindingTests(unittest.TestCase):
                 18: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
                 19: [
                     pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN)
-                    for _ in range(12)
+                    for _ in range(14)
                 ],
                 20: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
                 21: [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)],
@@ -427,6 +429,7 @@ class KeyboardBindingTests(unittest.TestCase):
 
             replacements = {
                 "CollectionBook": store_factory(CollectionBook, "collection"),
+                "CoreProgression": store_factory(CoreProgression, "core_progression"),
                 "HouseProgress": store_factory(HouseProgress, "house"),
                 "StoryJournal": store_factory(StoryJournal, "story"),
                 "UpgradeManager": store_factory(UpgradeManager, "upgrades"),

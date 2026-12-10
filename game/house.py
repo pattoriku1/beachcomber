@@ -343,6 +343,7 @@ class PlayerHouse:
     EXTERIOR_RECT = pygame.Rect(1350, 1240, 176, 146)
     INTERIOR_BOUNDS = pygame.Rect(150, 100, 980, 530)
     INTERIOR_SPAWN = (620, 492)
+    STARTING_BED_SPAWN = (318, 348)
     ROOM_RECT = pygame.Rect(150, 100, 980, 530)
     FLOOR_RECT = pygame.Rect(184, 170, 912, 434)
     BED_RUG_RECT = pygame.Rect(216, 292, 232, 137)
@@ -375,6 +376,10 @@ class PlayerHouse:
     TABLE_RECT = pygame.Rect(647, 369, 116, 66)
     TABLE_SPRITE_RECT = pygame.Rect(635, 350, 140, 94)
     TABLE_SOLID = pygame.Rect(654, 398, 102, 34)
+    WORKBENCH_INTERACTION_RECT = pygame.Rect(614, 414, 166, 88)
+    CLOSET_RECT = pygame.Rect(994, 340, 82, 126)
+    CLOSET_SOLID = pygame.Rect(1002, 423, 66, 34)
+    CLOSET_INTERACTION_RECT = CLOSET_RECT.inflate(80, 84)
     STOOL_RECT = pygame.Rect(770, 407, 38, 44)
     STOOL_SPRITE_RECT = pygame.Rect(765, 404, 48, 56)
     STOOL_SOLID = pygame.Rect(776, 428, 26, 20)
@@ -423,6 +428,7 @@ class PlayerHouse:
             self.TABLE_SOLID,
             self.STOOL_SOLID,
             self.CONSOLE_SOLID,
+            self.CLOSET_SOLID,
             self.LEFT_PLANT_SOLID,
             self.LOWER_RIGHT_PLANT_SOLID,
             self.STORAGE_BASKET_SOLID,
@@ -473,6 +479,25 @@ class PlayerHouse:
 
     def near_starter_kit(self, player_rect):
         return player_rect.colliderect(self.STARTER_KIT_INTERACTION_RECT)
+
+    def near_workbench(self, player_rect):
+        return player_rect.colliderect(self.WORKBENCH_INTERACTION_RECT)
+
+    def near_closet(self, player_rect):
+        return player_rect.colliderect(self.CLOSET_INTERACTION_RECT)
+
+    def _draw_closet(self, screen):
+        closet = self.CLOSET_RECT
+        _draw_contact_shadow(screen, closet, width_padding=12, height=10)
+        pygame.draw.rect(screen, (77, 48, 36), closet)
+        pygame.draw.rect(screen, (145, 93, 59), closet.inflate(-6, -6))
+        pygame.draw.rect(screen, (111, 69, 48), (closet.x + 37, closet.y + 3, 5, closet.height - 6))
+        for door_x in (closet.x + 9, closet.x + 47):
+            door = pygame.Rect(door_x, closet.y + 8, 26, closet.height - 18)
+            pygame.draw.rect(screen, (171, 119, 75), door)
+            pygame.draw.rect(screen, (113, 72, 49), door, 2)
+            pygame.draw.line(screen, (198, 148, 98), (door.x + 5, door.y + 6), (door.x + 5, door.bottom - 6), 1)
+            pygame.draw.circle(screen, (226, 187, 116), (door.right - 5, door.centery), 2)
 
     def _draw_starter_kit(self, screen):
         kit = self.STARTER_KIT_RECT
@@ -575,13 +600,15 @@ class PlayerHouse:
         self.inside = False
         self._return_position = None
 
-    def enter(self, player, return_position=None):
+    def enter(self, player, return_position=None, spawn_position=None):
         if self.inside:
             return False
         self._return_position = pygame.Vector2(
             player.position if return_position is None else return_position
         )
-        player.set_position(self.INTERIOR_SPAWN)
+        player.set_position(
+            self.INTERIOR_SPAWN if spawn_position is None else spawn_position
+        )
         self.inside = True
         return True
 
@@ -1641,6 +1668,7 @@ class PlayerHouse:
             (self.BOOKSHELF_RECT.bottom, self._draw_bookshelf),
             (self.CHEST_RECT.bottom, self._draw_storage_chest),
             (self.KITCHEN_RECT.bottom, self._draw_kitchen),
+            (self.CLOSET_RECT.bottom, self._draw_closet),
             (self.BEDSIDE_TABLE_RECT.bottom, self._draw_bedside_table),
             (self.BED_SOLID.bottom, self._draw_bed),
             (self.TABLE_RECT.bottom, self._draw_center_table),

@@ -43,6 +43,7 @@ class Player:
         world_bounds=None,
         solid_rects=(),
         action="idle",
+        facing_target=None,
     ):
         """Move, resolve solid-object collisions, and advance character animation."""
         if world_bounds is None:
@@ -90,7 +91,7 @@ class Player:
             self.rect.x + settings.PLAYER_COLLISION_OFFSET[0],
             self.rect.y + settings.PLAYER_COLLISION_OFFSET[1],
         )
-        self.animation.update(delta_time, direction, action)
+        self.animation.update(delta_time, direction, action, facing_target)
         self.update_hit_reaction(delta_time)
 
     def react_to_hit(self, source_position):

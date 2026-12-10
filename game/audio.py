@@ -33,6 +33,7 @@ class AudioManager:
         "detector_close": "detector_close.wav",
         "detector_near": "detector_near.wav",
         "detector_watch": "detector_watch.wav",
+        "detector_distorted": "detector_distorted.wav",
         "discovery": "discovery.wav",
         "dig": "dig.wav",
         "night_ambience": "night_ambience.wav",
@@ -146,6 +147,10 @@ class AudioManager:
             "detector_watch": self._make_sequence(
                 ((1180, 0.07), (1560, 0.11)),
                 0.42,
+            ),
+            "detector_distorted": self._make_sequence(
+                ((191, 0.12), (227, 0.08), (173, 0.16), (301, 0.09)),
+                0.30,
             ),
             "discovery": self._make_sequence(
                 ((660, 0.11), (830, 0.12), (1040, 0.20)),
@@ -457,6 +462,7 @@ class AudioManager:
         snake_moving=False,
         snake_position=None,
         watch_nearby=False,
+        detector_anomaly=False,
         environment_zone=None,
         weather="clear",
     ):
@@ -474,6 +480,7 @@ class AudioManager:
                     nearest_distance,
                     detection_range,
                     watch_nearby,
+                    detector_anomaly,
                 )
                 self._play(self.detector_channel, sound_name, volume)
                 self.detector_timer = interval
@@ -648,9 +655,12 @@ class AudioManager:
         nearest_distance,
         detection_range,
         watch_nearby=False,
+        detector_anomaly=False,
     ):
         if watch_nearby:
             return "detector_watch", 0.88, 0.52
+        if detector_anomaly:
+            return "detector_distorted", 1.34, 0.46
         if nearest_distance is None or nearest_distance >= detection_range:
             return "detector_idle", 2.2, 0.22
 

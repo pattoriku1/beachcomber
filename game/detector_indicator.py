@@ -20,6 +20,7 @@ def draw_proximity_indicator(
     detection_range,
     elapsed,
     target_world_position=None,
+    advanced_detection=False,
 ):
     """Draw a pulsing, high-contrast ground ring separate from the carried tool."""
     if detection_range <= 0:
@@ -91,3 +92,19 @@ def draw_proximity_indicator(
 
     indicator_rect = indicator.get_rect(center=center)
     screen.blit(indicator, indicator_rect)
+    if (
+        advanced_detection
+        and target_world_position is not None
+        and nearest_distance is not None
+        and nearest_distance <= detection_range
+    ):
+        target_screen = camera.apply(
+            pygame.Rect(
+                round(target_world_position[0]),
+                round(target_world_position[1]),
+                1,
+                1,
+            )
+        ).center
+        pygame.draw.line(screen, (118, 235, 224), center, target_screen, 2)
+        pygame.draw.circle(screen, (206, 255, 225), target_screen, 5)

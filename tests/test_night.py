@@ -66,6 +66,35 @@ class DayNightCycleTests(unittest.TestCase):
         self.assertLess(down.get_at((105, 150)).a, down.get_at((8, 150)).a)
         self.assertLess(right.get_at((150, 105)).a, right.get_at((150, 8)).a)
 
+    def test_player_light_is_a_warm_directional_cone_without_a_halo(self):
+        pygame.init()
+        cycle = DayNightCycle(start_hour=22)
+        camera = Camera()
+        camera.offset.update(300, 300)
+        player = pygame.Rect(500, 500, 20, 24)
+        screen = pygame.Surface((settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT))
+        screen.fill((180, 180, 180))
+
+        cycle.draw_lighting(screen, camera, player, "down", player_light_enabled=False)
+        baseline = screen.copy()
+        cycle.draw_lighting(screen, camera, player, "down", player_light_enabled=True)
+
+        origin = camera.apply(player).center
+        outside_cone = (origin[0] - 60, origin[1])
+        inside_cone = (origin[0], origin[1] + 110)
+        self.assertEqual(
+            cycle._lighting_surface.get_at(outside_cone).a,
+            224,
+        )
+        self.assertLess(
+            cycle._lighting_surface.get_at(inside_cone).a,
+            cycle._lighting_surface.get_at(outside_cone).a,
+        )
+        self.assertGreater(
+            screen.get_at(inside_cone).r,
+            baseline.get_at(inside_cone).r,
+        )
+
     def test_phase_boundaries_and_dawn_reward_signal(self):
         cycle = DayNightCycle(start_hour=5.99, day_duration_seconds=86400)
         self.assertEqual(cycle.phase, "night")

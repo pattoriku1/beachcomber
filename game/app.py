@@ -9,6 +9,7 @@ from game.audio import AudioManager
 from game.bonfire import BonfireSystem
 from game.camera import Camera
 from game.collection import CollectionBook
+from game.core_progression import CoreProgression
 from game.collision_debug import draw_collision_debug
 from game.customization import (
     COSMETIC_CATEGORIES,
@@ -62,7 +63,9 @@ from game.hud import (
     story_journal_tab_rects,
     shop_buy_button_rect,
     shop_close_button_rect,
+    shop_lens_button_rect,
     shop_repair_button_rect,
+    shop_supply_item_rects,
     shop_upgrade_rects,
     wardrobe_action_button_rects,
     wardrobe_category_rects,
@@ -100,6 +103,7 @@ from game.menus import (
 )
 from game.narrative import (
     DialogueSession,
+    NEW_GAME_OPENING_PAGES,
     STORY_EPILOGUE_PAGES,
     npc_dialogue_for,
 )
@@ -123,7 +127,17 @@ from game.treasure import (
     WATCH_TREASURE_INDEX,
     TreasureField,
 )
-from game.upgrades import UPGRADE_CATALOG, UpgradeManager
+from game.upgrades import (
+    MATERIAL_PRICES,
+    BATTERY_PACK_PRICE,
+    DRY_BAG_PRICE,
+    FIELD_REPAIR_KIT_PRICE,
+    FLASHLIGHT_PRICE,
+    SUPPLY_ITEM_KEYS,
+    TIDEGLASS_LENS_PRICE,
+    UPGRADE_CATALOG,
+    UpgradeManager,
+)
 from game.ui import (
     button_at,
     clear_game_font_cache,
@@ -151,6 +165,7 @@ def run():
     small_font = get_game_font(23)
     title_font = get_game_font(42, bold=True)
     collection = CollectionBook()
+    core_progression = CoreProgression()
     house_progress = HouseProgress()
     story_journal = StoryJournal()
     for artifact in SPECIAL_ARTIFACTS:
@@ -180,6 +195,7 @@ def run():
         world.shoreline,
     )
     day_night = DayNightCycle(start_hour=house_progress.start_hour)
+    world.update_tide(day_night.hour)
     night_monster = NightMonster(world.bounds, world.solid_rects)
     sand_snake = SandSnake(world.bounds, world.solid_rects)
     world_actors = wildlife.actors
@@ -221,11 +237,14 @@ def run():
     selected_cosmetic_item_index = 0
     shop_message = ""
     shop_message_color = settings.HUD_TEXT_COLOR
+    flashlight_active = False
+    flashlight_save_elapsed = 0.0
     customization_message = ""
     customization_message_color = settings.HUD_TEXT_COLOR
     dig_progress = 0
     dig_attempted = False
     elapsed = 0
+    core_save_elapsed = 0.0
     intro_duration = 2.6
     intro_elapsed = 0.0
     mouse_position = None
@@ -271,7 +290,8 @@ def run():
             input_manager.clear_touch_states()
 
     def begin_session():
-        nonlocal player, treasures, session, app_state
+        nonlocal player, treasures, session, app_state, flashlight_active
+        nonlocal flashlight_save_elapsed
         nonlocal message, message_timer, dig_progress, dig_attempted
         nonlocal active_dialogue, defeat_animation_timer, defeating_monster
         nonlocal house_door_locked
@@ -279,6 +299,8 @@ def run():
         sand_snake.dismiss()
         house.reset_session()
         house_door_locked = False
+        flashlight_active = False
+        flashlight_save_elapsed = 0.0
         bonfire_system.reset()
         player = Player()
         treasures = TreasureField(
@@ -369,6 +391,7 @@ def run():
             return
 
         collection.reset()
+        core_progression.reset()
         progression.reset()
         wardrobe.reset()
         story_journal.reset()
@@ -376,17 +399,16 @@ def run():
         day_night.reset(settings.IN_GAME_START_HOUR)
         synchronize_location_access()
         begin_session()
-        house.enter(player, return_position=house.exterior_doorstep_spawn)
+        house.enter(
+            player,
+            return_position=house.exterior_doorstep_spawn,
+            spawn_position=house.STARTING_BED_SPAWN,
+        )
         house_door_locked = True
         app_state = "house"
         active_dialogue = DialogueSession(
             "Storm-washed note",
-            (
-                "If you are reading this, the lighthouse light went out before dawn.",
-                "Find the brass mechanism by the western pier. It belongs in the lighthouse wheel.",
-                "Leave through the cottage door. Follow the shore, and do not trust the sand after dark.",
-                "A field kit with a metal detector and shovel is beside the chart table. Take it before you head to the beach.",
-            ),
+            NEW_GAME_OPENING_PAGES,
         )
         message = "NEW OBJECTIVE: Reach the beach and search with the detector"
         message_color = settings.RARITY_COLORS["Uncommon"]
@@ -504,9 +526,13 @@ def run():
         elif location.key == "supply":
             app_state = "shop"
             shop_message = ""
+        elif location.key == "upgrade":
+            app_state = "upgrade_shop"
+            shop_message = ""
         else:
-            app_state = "wardrobe"
-            customization_message = ""
+            message = "The wardrobe is inside your cottage, beside the closet."
+            message_color = settings.HUD_TEXT_COLOR
+            message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
 
     def deny_market_transaction():
         nonlocal shop_message, shop_message_color
@@ -627,27 +653,110 @@ def run():
             shop_message = "Your shovel is already in good condition."
             shop_message_color = settings.HUD_TEXT_COLOR
         elif progression.repair_shovel():
-            shop_message = (
-                "Shovel repaired to "
-                f"{progression.max_shovel_durability} uses."
-            )
+            shop_message = f"Shovel repaired to {progression.max_shovel_durability} uses."
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = f"Repair costs {progression.shovel_repair_cost} coins."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def repair_detector():
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        if not progression.owns_equipment("detector"):
+            shop_message = "Collect the starter detector before repairing it."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+        elif progression.detector_repair_cost == 0:
+            shop_message = "Your detector is already in good condition."
+            shop_message_color = settings.HUD_TEXT_COLOR
+        elif progression.repair_detector():
+            shop_message = "Detector repaired to 25 scans."
             shop_message_color = settings.CONDITION_COLORS["Brand New"]
         else:
             shop_message = (
-                f"Repair costs {progression.shovel_repair_cost} coins."
+                f"Detector repair costs {progression.detector_repair_cost} coins."
             )
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def repair_selected_equipment():
+        if selected_upgrade_index == tuple(UPGRADE_CATALOG).index("detector"):
+            repair_detector()
+        else:
+            repair_shovel()
+
+    def purchase_material(material):
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        price = MATERIAL_PRICES[material]
+        if progression.purchase_material(material, price):
+            label = "plank" if material == "planks" else "metal scrap"
+            shop_message = f"Bought 1 {label}."
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = f"You need {price} coins for that material."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def purchase_supply_item(item_key):
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        purchase_actions = {
+            "planks": lambda: progression.purchase_material(
+                "planks", MATERIAL_PRICES["planks"]
+            ),
+            "metal_scraps": lambda: progression.purchase_material(
+                "metal_scraps", MATERIAL_PRICES["metal_scraps"]
+            ),
+            "flashlight": progression.purchase_flashlight,
+            "battery_pack": progression.purchase_battery_pack,
+            "repair_kit": lambda: progression.purchase_field_repair_kit(
+                "detector"
+                if selected_upgrade_index
+                == tuple(UPGRADE_CATALOG).index("detector")
+                else "shovel"
+            ),
+            "dry_bag": progression.purchase_dry_bag,
+        }
+        if item_key not in purchase_actions:
+            raise KeyError(item_key)
+        purchased = purchase_actions[item_key]()
+        if purchased:
+            item_labels = {
+                "planks": "Plank purchased.",
+                "metal_scraps": "Metal scrap purchased.",
+                "flashlight": "Flashlight purchased and charged.",
+                "battery_pack": "Battery pack installed.",
+                "repair_kit": "Field repair kit restored the selected tool.",
+                "dry_bag": "Dry bag added two backpack slots.",
+            }
+            shop_message = item_labels[item_key]
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = "That supply is unavailable or you lack the coins."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+
+    def purchase_tideglass_lens():
+        nonlocal shop_message, shop_message_color
+        if deny_market_transaction():
+            return
+        if progression.detector_lens:
+            shop_message = "The Tideglass Lens is already installed."
+            shop_message_color = settings.HUD_TEXT_COLOR
+        elif progression.levels["detector"] < len(
+            UPGRADE_CATALOG["detector"].levels
+        ):
+            shop_message = "Upgrade the Tidefinder to Mk. V first."
+            shop_message_color = settings.CONDITION_COLORS["Unusable"]
+        elif progression.purchase_tideglass_lens():
+            shop_message = "Tideglass Lens installed. Signals now point to finds."
+            shop_message_color = settings.CONDITION_COLORS["Brand New"]
+        else:
+            shop_message = f"The Tideglass Lens costs {TIDEGLASS_LENS_PRICE} coins."
             shop_message_color = settings.CONDITION_COLORS["Unusable"]
 
     def equip_selected_cosmetic():
         nonlocal customization_message, customization_message_color
-        if not marketplace_services_available(day_night.phase):
-            customization_message = (
-                "The boutique is closed until sunrise."
-            )
-            customization_message_color = (
-                settings.CONDITION_COLORS["Unusable"]
-            )
-            return
         category = COSMETIC_CATEGORIES[selected_cosmetic_category_index][0]
         selected_cosmetic = COSMETICS_BY_CATEGORY[category][
             selected_cosmetic_item_index
@@ -814,6 +923,7 @@ def run():
         nonlocal controls_message
         input_manager.reset_bindings()
         preferences.restore_default_key_bindings()
+        preferences.save()
         controls_message = "Default keyboard bindings restored."
 
     def clicked_button_index(rectangles, position):
@@ -889,8 +999,20 @@ def run():
             if active_dialogue is None:
                 dawn_crossed = day_night.advance(delta_time)
                 bonfire_system.update(delta_time)
+            if app_state == "playing" and player is not None:
+                nearby_fire = bonfire_system.nearby_bonfire(
+                    player.collision_rect
+                )
+                if nearby_fire is not None and nearby_fire.burning:
+                    core_progression.heal(2.0 * delta_time)
+                    core_progression.restore_energy(4.0 * delta_time)
+                    core_save_elapsed += delta_time
+                    if core_save_elapsed >= 5.0:
+                        core_progression.save()
+                        core_save_elapsed = 0.0
             if dawn_crossed:
                 record_dawn_progress(day_night.dawns_crossed_last_advance)
+        world.update_tide(day_night.hour)
         if app_state != "house_transition":
             wildlife.update(delta_time * day_night.wildlife_activity)
 
@@ -1213,12 +1335,21 @@ def run():
                                     stack.definition.index,
                                     stack.condition,
                                 )
-                    elif app_state == "shop":
+                    elif app_state in ("shop", "upgrade_shop"):
                         if click_started_and_ended(
                             shop_close_button_rect(),
                             event.pos,
                         ):
                             close_overlay()
+                        elif app_state == "shop":
+                            clicked_index = clicked_button_index(
+                                shop_supply_item_rects(),
+                                event.pos,
+                            )
+                            if clicked_index is not None:
+                                purchase_supply_item(
+                                    SUPPLY_ITEM_KEYS[clicked_index]
+                                )
                         elif click_started_and_ended(
                             shop_buy_button_rect(),
                             event.pos,
@@ -1228,7 +1359,12 @@ def run():
                             shop_repair_button_rect(),
                             event.pos,
                         ):
-                            repair_shovel()
+                            repair_selected_equipment()
+                        elif click_started_and_ended(
+                            shop_lens_button_rect(),
+                            event.pos,
+                        ):
+                            purchase_tideglass_lens()
                         else:
                             clicked_index = clicked_button_index(
                                 shop_upgrade_rects(),
@@ -1374,6 +1510,28 @@ def run():
                         message_timer = (
                             settings.TREASURE_FOUND_MESSAGE_DURATION
                         )
+                    elif house.near_workbench(player.collision_rect):
+                        if progression.craft_shovel():
+                            message = "Crafted a shovel at the workbench."
+                            message_color = settings.CONDITION_COLORS["Brand New"]
+                        elif (
+                            progression.owns_equipment("shovel")
+                            and progression.shovel_durability > 0
+                        ):
+                            message = "Your shovel is ready to use."
+                            message_color = settings.HUD_TEXT_COLOR
+                        else:
+                            message = (
+                                "Workbench recipe: 1 plank + 3 metal scraps. "
+                                f"You have {progression.materials['planks']} planks "
+                                f"and {progression.materials['metal_scraps']} scraps."
+                            )
+                            message_color = settings.CONDITION_COLORS["Unusable"]
+                        message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                    elif house.near_closet(player.collision_rect):
+                        overlay_return_state = "house"
+                        app_state = "wardrobe"
+                        customization_message = ""
                     elif house.near_bed(player.collision_rect):
                         if day_night.is_night:
                             selected_sleep_option_index = 0
@@ -1674,21 +1832,33 @@ def run():
                         "to its free default."
                     )
                     customization_message_color = settings.HUD_TEXT_COLOR
-            elif app_state == "shop":
+            elif app_state in ("shop", "upgrade_shop"):
                 if cancel_pressed:
                     close_overlay()
-                elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
+                elif app_state == "shop" and pygame.K_1 <= event.key <= pygame.K_6:
+                    purchase_supply_item(
+                        SUPPLY_ITEM_KEYS[event.key - pygame.K_1]
+                    )
+                elif app_state == "upgrade_shop" and event.key in (
+                    pygame.K_DOWN,
+                    pygame.K_RIGHT,
+                ):
                     selected_upgrade_index = (
                         selected_upgrade_index + 1
                     ) % len(UPGRADE_CATALOG)
-                elif event.key in (pygame.K_UP, pygame.K_LEFT):
+                elif app_state == "upgrade_shop" and event.key in (
+                    pygame.K_UP,
+                    pygame.K_LEFT,
+                ):
                     selected_upgrade_index = (
                         selected_upgrade_index - 1
                     ) % len(UPGRADE_CATALOG)
-                elif event.key == pygame.K_SPACE:
+                elif app_state == "upgrade_shop" and event.key == pygame.K_SPACE:
                     purchase_upgrade()
-                elif event.key == pygame.K_r:
-                    repair_shovel()
+                elif app_state == "upgrade_shop" and event.key == pygame.K_r:
+                    repair_selected_equipment()
+                elif app_state == "upgrade_shop" and event.key == pygame.K_3:
+                    purchase_tideglass_lens()
 
         sync_mobile_controls()
         if (
@@ -1698,14 +1868,53 @@ def run():
         ):
             movement_input = input_manager.movement_vector()
             dig_input = input_manager.is_held(Action.DIG)
+            if input_manager.was_pressed(Action.SCAN):
+                if progression.use_detector():
+                    message = "Detector scan started. Hold F4 to follow the signal."
+                    message_color = settings.CONDITION_COLORS["Brand New"]
+                else:
+                    message = (
+                        "Detector is broken. Repair it at the UPGRADE booth."
+                        if progression.owns_equipment("detector")
+                        else "Collect the detector from the cottage starter kit."
+                    )
+                    message_color = settings.CONDITION_COLORS["Unusable"]
+                message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+            if input_manager.was_pressed(Action.TOGGLE_FLASHLIGHT):
+                if not progression.owns_equipment("flashlight"):
+                    message = "Purchase a flashlight at the Supply Shop first."
+                    message_color = settings.CONDITION_COLORS["Unusable"]
+                elif progression.flashlight_charge <= 0:
+                    flashlight_active = False
+                    message = "Flashlight battery is empty. Buy a battery pack."
+                    message_color = settings.CONDITION_COLORS["Unusable"]
+                else:
+                    flashlight_active = not flashlight_active
+                    message = (
+                        "Flashlight on."
+                        if flashlight_active
+                        else "Flashlight off."
+                    )
+                    message_color = settings.HUD_TEXT_COLOR
+                message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+            detector_ready = (
+                progression.owns_equipment("detector")
+                and progression.detector_durability > 0
+            )
             shovel_ready = (
                 progression.owns_equipment("shovel")
                 and progression.shovel_durability > 0
             )
-            digging = dig_input and shovel_ready
+            digging = (
+                dig_input
+                and shovel_ready
+                and core_progression.energy > 0
+            )
             action = "digging" if digging else "searching"
             detector_active = (
-                not dig_input and progression.owns_equipment("detector")
+                not dig_input
+                and detector_ready
+                and input_manager.is_held(Action.SCAN)
             )
             if dig_input and not shovel_ready and not dig_attempted:
                 message = (
@@ -1716,6 +1925,21 @@ def run():
                 message_color = settings.CONDITION_COLORS["Unusable"]
                 message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
                 dig_attempted = True
+            elif (
+                dig_input
+                and shovel_ready
+                and core_progression.energy <= 0
+                and not dig_attempted
+            ):
+                message = "You are exhausted. Rest at a bonfire or sleep to recover."
+                message_color = settings.CONDITION_COLORS["Unusable"]
+                message_timer = settings.TREASURE_FOUND_MESSAGE_DURATION
+                dig_attempted = True
+            dig_target = (
+                treasures.nearest_treasure(player.collision_rect.center)
+                if digging and treasures is not None
+                else None
+            )
             previous_player_position = player.position.copy()
             previous_player_collision = player.collision_rect.copy()
             collision_padding = math.ceil(
@@ -1732,6 +1956,7 @@ def run():
                     )
                 ),
                 action,
+                dig_target.position if dig_target is not None else None,
             )
             player_moving = player.position != previous_player_position
             if house_door_locked:
@@ -1777,9 +2002,7 @@ def run():
                 and not dig_attempted
                 and house_transition_request is None
             ):
-                backpack_capacity = int(
-                    progression.current_upgrade("backpack").value
-                )
+                backpack_capacity = progression.carry_capacity
                 nearest_treasure = treasures.nearest_treasure(
                     player.collision_rect.center
                 )
@@ -1809,12 +2032,16 @@ def run():
                         dig_particle_timer = 0.0
                         effects.spawn_dig_burst(player.collision_rect.midbottom)
                     dig_time = progression.current_upgrade("shovel").value
+                    if dig_target is not None:
+                        dig_time *= dig_target.dig_time_multiplier
                     if dig_progress >= dig_time:
                         collected_treasure = treasures.dig(
                             player.collision_rect.center
                         )
                         if collected_treasure is not None:
                             progression.use_shovel()
+                            core_progression.consume_energy(5)
+                            core_progression.save()
                             audio.play_discovery()
                             effects.spawn_discovery_burst(player.collision_rect.center)
                             definition = collected_treasure.definition
@@ -1976,6 +2203,15 @@ def run():
                 begin_house_transition(entering=True)
             digging_active = digging and dig_progress > 0
             if app_state == "playing":
+                if flashlight_active:
+                    flashlight_save_elapsed += delta_time
+                    if not progression.drain_flashlight(delta_time):
+                        flashlight_active = False
+                        progression.save()
+                        flashlight_save_elapsed = 0.0
+                    elif flashlight_save_elapsed >= 5.0:
+                        progression.save()
+                        flashlight_save_elapsed = 0.0
                 previous_snake_state = sand_snake.state
                 snake_was_attacking = sand_snake.attack_active
                 sand_snake_caught = sand_snake.update(
@@ -2081,6 +2317,7 @@ def run():
             ):
                 if day_night.advance_until_morning():
                     house_progress.record_sleep(day_night.total_game_seconds)
+                    core_progression.recover_after_sleep()
                     record_dawn_progress(
                         day_night.dawns_crossed_last_advance
                     )
@@ -2127,7 +2364,14 @@ def run():
             nearest_distance = treasures.nearest_distance(
                 player.collision_rect.center
             )
-        detection_range = progression.current_upgrade("detector").value
+        detection_range = progression.detector_range
+        detector_anomaly = bool(
+            detector_active
+            and world.tidefinder_anomaly_near(
+                player.collision_rect.center,
+                detection_range * 1.5,
+            )
+        )
         audio.update(
             delta_time,
             detector_active and app_state == "playing",
@@ -2152,6 +2396,7 @@ def run():
                 and watch_distance is not None
                 and watch_distance <= detection_range
             ),
+            detector_anomaly=detector_anomaly,
             environment_zone=mystery_environment_zone(),
             weather=day_night.weather,
         )
@@ -2202,6 +2447,18 @@ def run():
                     prompt = (
                         f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
                         "Take the field kit"
+                    )
+                elif house.near_workbench(player.collision_rect):
+                    prompt = (
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        f"Workbench (1 plank, 3 scraps)  |  "
+                        f"Materials: {progression.materials['planks']} / "
+                        f"{progression.materials['metal_scraps']}"
+                    )
+                elif house.near_closet(player.collision_rect):
+                    prompt = (
+                        f"{display_action_binding(Action.INTERACT, input_manager.key_bindings)}: "
+                        "Open the wardrobe"
                     )
                 elif house.near_bed(player.collision_rect):
                     prompt = (
@@ -2280,6 +2537,7 @@ def run():
                     detection_range,
                     elapsed,
                     nearest_position,
+                    progression.detector_lens,
                 )
             day_night.draw_lighting(
                 screen,
@@ -2301,6 +2559,7 @@ def run():
                     <= 650
                 ),
                 bonfire_lights=bonfire_system.active_light_positions,
+                player_light_enabled=(flashlight_active and app_state == "playing"),
             )
             bonfire_system.draw_glows(screen, camera)
             house.draw_exterior_glow(
@@ -2323,10 +2582,13 @@ def run():
                     treasures,
                     detection_range,
                 )
-            backpack_capacity = int(
-                progression.current_upgrade("backpack").value
-            )
+            backpack_capacity = progression.carry_capacity
             shovel_dig_time = progression.current_upgrade("shovel").value
+            nearest_dig_target = treasures.nearest_treasure(
+                player.collision_rect.center
+            )
+            if nearest_dig_target is not None:
+                shovel_dig_time *= nearest_dig_target.dig_time_multiplier
             compass_target = (
                 world.nearest_point_of_interest(
                     player.collision_rect.center,
@@ -2393,6 +2655,12 @@ def run():
                 shovel_durability=progression.shovel_durability,
                 shovel_max_durability=progression.max_shovel_durability,
                 shovel_owned=progression.owns_equipment("shovel"),
+                detector_durability=progression.detector_durability,
+                detector_owned=progression.owns_equipment("detector"),
+                flashlight_charge=progression.flashlight_charge,
+                flashlight_owned=progression.owns_equipment("flashlight"),
+                survival_health=core_progression.health,
+                survival_energy=core_progression.energy,
             )
             mission = story_journal.current_milestone
             mission_objectives = {
@@ -2515,7 +2783,7 @@ def run():
                 pressed_position,
                 key_bindings=input_manager.key_bindings,
             )
-        elif app_state == "shop":
+        elif app_state in ("shop", "upgrade_shop"):
             draw_shop(
                 screen,
                 font,
@@ -2528,6 +2796,9 @@ def run():
                 shop_message_color,
                 mouse_position,
                 pressed_position,
+                shop_type=(
+                    "supply" if app_state == "shop" else "upgrade"
+                ),
             )
         elif app_state == "wardrobe":
             draw_customization(

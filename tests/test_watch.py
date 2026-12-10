@@ -88,6 +88,18 @@ class WatchDiscoveryTests(unittest.TestCase):
         self.assertEqual(sound_name, "detector_watch")
         self.assertIn("detector_watch", AudioManager.SOUND_FILES)
 
+    def test_detector_emits_distorted_signal_at_the_sealed_passage(self):
+        sound_name, interval, volume = AudioManager._detector_beep(
+            None,
+            settings.DETECTOR_RANGE,
+            detector_anomaly=True,
+        )
+
+        self.assertEqual(sound_name, "detector_distorted")
+        self.assertGreater(interval, 0)
+        self.assertGreater(volume, 0)
+        self.assertIn("detector_distorted", AudioManager.SOUND_FILES)
+
     def test_first_discovery_persists_after_duplicate_sale(self):
         with tempfile.TemporaryDirectory() as folder:
             collection_path = os.path.join(folder, "collection.json")

@@ -592,6 +592,28 @@ The previously extracted 116 sprite crops from the supplied cottage and outdoor 
 **Known state / follow-up:**
 - The kit is procedurally drawn. Durability and repair remain unimplemented. The app flow was covered with headless events; no manual desktop playthrough was performed.
 
+### 2026-12-10 - Codex (GPT-6)
+
+**Task:** Fix Controls reset regression and finish detector durability integration.
+
+**Files changed:**
+- `game/input_manager.py` - Added the configurable Detector Scan action, defaulting to F4.
+- `game/menus.py` - Added the Detector Scan label to the Controls menu.
+- `game/upgrades.py` - Persisted 25 detector scan uses, consumption, repair cost, and repair behavior; old saves default to a full detector.
+- `game/app.py` - Scan input activates proximity feedback and consumes one use; R/button repair targets the selected detector or shovel. Fixed default-controls restoration persistence.
+- `game/hud.py` - Shows detector condition and low-use state; shows selected repair and tool uses in the shop.
+- `DEVELOPMENT_PROGRESS.md` - Recorded detector durability as in progress and updated the date.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior history.
+
+**Validation:**
+- `python -m compileall -q game tests` - passed.
+- `python -m unittest tests.test_controls tests.test_input_manager tests.test_equipment tests.test_marketplace tests.test_watch tests.test_application_smoke` - 41 tests passed.
+- `python -m unittest discover -s tests` - 165 tests passed.
+- `git diff --check` - passed.
+
+**Known state / follow-up:**
+- Detector scanning and repair are connected and covered by existing app smoke and equipment data tests; dedicated detector durability tests and manual visual review remain useful follow-up.
+
 ### 2026-12-09 - Codex (GPT-6)
 
 **Task:** Add persisted shovel durability and repair at the upgrade shop.
@@ -654,3 +676,263 @@ The previously extracted 116 sprite crops from the supplied cottage and outdoor 
 
 **Known state / follow-up:**
 - Commit and push are pending Git write/network permission.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 equipment development by finishing detector durability and resolving the controls regression introduced by the new scan binding.
+
+**Files changed:**
+- `game/upgrades.py` — Added saved detector condition, scan-use consumption, exhausted-detector behavior, and repair pricing/restoration.
+- `game/input_manager.py` — Added the Detector Scan action and retained compatibility with saved bindings created before that action existed.
+- `game/app.py` — Connected scan input and selected equipment repair behavior to gameplay and the upgrade booth.
+- `game/hud.py` and `game/menus.py` — Display detector condition/repair state and prevent the last controls row from overlapping its buttons.
+- `tests/test_equipment.py`, `tests/test_input_manager.py`, and `tests/test_controls.py` — Covered detector persistence/repair/legacy saves, legacy keyboard settings, and the updated controls navigation.
+- `DEVELOPMENT_PROGRESS.md` — Marked equipment durability complete and recorded this validation.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_input_manager tests.test_controls tests.test_equipment tests.test_application_smoke` — 29 tests passed.
+- `python -m unittest discover -s tests` — 169 tests passed.
+- `git diff --check` — passed; Git emitted line-ending normalization warnings for existing mixed line endings.
+
+**Known state / follow-up:**
+- No interactive desktop playthrough was performed. Tidefinder progression and the fifth shovel tier remain unfinished. The untracked `Microsoft/` directory is machine-generated PowerShell cache data and was left untouched.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 by completing the documented five-tier shovel progression.
+
+**Files changed:**
+- `game/upgrades.py` — Set shovel dig times to 6/5/4/3/2 seconds, upgrade costs to 0/250/550/1000/1800 coins, and maximum condition to 25/35/45/60/75 uses.
+- `game/hud.py` — Updated the shop hint to say R repairs the selected tool, matching the detector and shovel repair behavior.
+- `tests/test_equipment.py` — Added assertions for all five tiers and persistence at tier five; updated tier-two funding in the legacy save check.
+- `tests/test_application_smoke.py` — Used a fixture-only fast dig duration so the app smoke test remains independent of balance timing.
+- `DEVELOPMENT_PROGRESS.md` — Recorded the completed tier progression and outstanding shovel feature work.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_equipment tests.test_application_smoke tests.test_marketplace` — 21 tests passed.
+- `python -m unittest discover -s tests` — 170 tests passed.
+
+**Known state / follow-up:**
+- Shovel crafting, complete dig animation, held tool artwork, and ground difficulty variations remain. Tidefinder progression and an interactive playthrough also remain outstanding.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 by implementing the Tidefinder's five upgrade tiers and range scaling.
+
+**Files changed:**
+- `game/upgrades.py` — Replaced the four generic detector upgrades with five Tidefinder tiers: 5/7/9/12/15 tiles, priced at 0/350/800/1500/2600 coins. Added a pixel-range accessor for detector feedback systems so save data still stores the tier number.
+- `game/app.py` — Uses the active pixel range for detector audio and ground indicator feedback.
+- `game/hud.py` — Identifies the current upgrade as Tidefinder Mk. I through Mk. V and lists range in tiles.
+- `tests/test_equipment.py` — Validates all five tier values/costs, pixel conversions, and saved tier-five progression.
+- `DEVELOPMENT_PROGRESS.md` — Marked implemented Tidefinder progression and feedback as complete requirements; left cave and lens features pending.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_equipment tests.test_watch tests.test_night tests.test_application_smoke` — 38 tests passed.
+- `python -m unittest discover -s tests` — 171 tests passed.
+- `python -m unittest tests.test_equipment` after the Mk label adjustment — 10 tests passed.
+- `git diff --check` — passed; Git reported line-ending normalization warnings only.
+
+**Known state / follow-up:**
+- The Tidefinder's cave distortion easter egg and Tideglass Lens interaction remain pending. Shovel crafting/visual behavior and interactive desktop playtesting also remain.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 with the Sealed Passage Tidefinder anomaly and regional shovel digging behavior.
+
+**Files changed:**
+- `game/world.py` — Added a proximity query for the anomaly that requires the passage to be unlocked and the door to remain unopened.
+- `game/audio.py` — Added an irregular, generated distorted detector cue; no required audio asset was added.
+- `game/app.py` — Connects an active detector scan near the passage to the anomaly and applies terrain effort to dig timing. The player receives the nearest treasure as a facing target while digging.
+- `game/treasure.py` — Added ground types for wet, soft, compacted, and rocky areas and their dig-time multipliers.
+- `game/animation.py`, `game/player.py` — Orient the digging animation toward its target.
+- `tests/test_watch.py`, `tests/test_locations.py`, `tests/test_equipment.py` — Cover the anomaly cue, passage/open state, regional terrain, dig-effort multiplier, and player facing.
+- `DEVELOPMENT_PROGRESS.md` — Marked the cave signal and digging feedback checklist items complete; workbench crafting and Tideglass Lens remain.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_equipment tests.test_watch tests.test_locations tests.test_application_smoke` — 34 tests passed.
+- `python -m unittest discover -s tests` — 175 tests passed.
+- `git diff --check` — passed; Git reported line-ending normalization warnings only.
+
+**Known state / follow-up:**
+- Phase 3 remains active. Workbench shovel crafting and Tideglass Lens integration are pending, as are missing shop inventory and moving the wardrobe into the cottage closet. No interactive desktop playthrough was performed.
+
+**Progress continuation — same date:**
+- `game/world.py`, `game/audio.py`, and `game/app.py` now connect an active Tidefinder scan near an unlocked, unopened Sealed Passage to a generated distorted signal.
+- `game/treasure.py` assigns wet, soft, compacted, or rocky ground by world region; ground affects digging time. The digging pose now faces the nearest target, with the existing held shovel drawing during the pose.
+- Added tests in `tests/test_locations.py`, `tests/test_watch.py`, and `tests/test_equipment.py` for anomaly gating/audio, ground assignments and effort, and facing direction.
+- Validation after these changes: `python -m compileall -q game tests` passed; focused suite passed 34 tests; full suite passed 175 tests; `git diff --check` passed with line-ending warnings only.
+- These items clear the documented cave-signal and shovel digging-feedback requirements. Workbench crafting, Tideglass Lens interaction, full supply inventory, and relocating the wardrobe into the cottage closet remain before Phase 3 can be marked complete.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 by adding a saved materials economy and the cottage workbench shovel recipe.
+
+**Files changed:**
+- `game/upgrades.py` — Persisted plank and metal-scrap balances, added coin purchases, defaulted older saves to zero stock, and implemented shovel crafting from one plank plus three scraps. Crafting repairs a broken shovel or grants one when unowned.
+- `game/house.py` — Added a clear approach interaction zone for the cottage field table/workbench.
+- `game/app.py` — Connected the workbench prompt and craft action; added mouse and 1/2-key material purchasing in the Supply Shop.
+- `game/hud.py` — Shows material balances and purchase actions/prices in the Supply Shop.
+- `tests/test_equipment.py`, `tests/test_house.py` — Added material transaction/save/crafting and workbench interaction coverage, including legacy-save defaults.
+- `DEVELOPMENT_PROGRESS.md` — Marked the shovel recipe complete and updated Shop/Boutique status based on implemented functionality.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_house tests.test_equipment tests.test_marketplace tests.test_application_smoke` — 45 tests passed.
+- `python -m unittest discover -s tests` — 177 tests passed.
+- `git diff --check` — passed; Git reported line-ending normalization warnings only.
+
+**Known state / follow-up:**
+- Material stock is currently purchased at the Supply Shop; salvage gathering is still absent. Tideglass Lens integration, expanded supply inventory, a separate UPGRADE booth, and moving the wardrobe into the home closet remain before Phase 3 completion.
+
+### 2026-12-10 — Codex (GPT-6)
+
+**Task:** Continue Phase 3 by completing Tideglass Lens detection and moving wardrobe access into the cottage closet.
+
+**Files changed:**
+- `game/upgrades.py` — Added saved Tideglass Lens ownership and a one-time purchase that requires an owned Mk. V Tidefinder.
+- `game/detector_indicator.py` — Uses the Lens to draw a bearing line and marker toward treasure within scan range.
+- `game/hud.py`, `game/app.py` — Added the Lens purchase button and key binding in the Upgrade booth; moved wardrobe access to the cottage and kept cosmetic purchases available at home.
+- `game/house.py` — Added procedural closet art, collision, and a reachable approach.
+- `game/world.py`, `game/npcs.py` — Converted the third marketplace stall/vendor to the Upgrade Booth.
+- `tests/test_equipment.py`, `tests/test_house.py` — Covered Lens tier gate/save persistence and closet interaction reachability.
+- `DEVELOPMENT_PROGRESS.md` — Marked Tidefinder Lens support and Boutique/Customization complete; clarified remaining Supply Shop work.
+
+**Validation:**
+- `python -m compileall -q game tests` — passed.
+- `python -m unittest tests.test_house tests.test_controls tests.test_equipment tests.test_marketplace tests.test_application_smoke` — 56 tests passed before the Lens change.
+- `python -m unittest discover -s tests` — 179 tests passed after all changes.
+- `git diff --check` — passed; Git reported line-ending normalization warnings only.
+
+**Known state / follow-up:**
+- The Supply Shop still lacks flashlight, battery, survival supply, and container items. Supply and Upgrade booths currently share one shop screen. Workbench crafting uses purchased materials; beach salvage gathering is not implemented. Phase 3 remains active, with no interactive desktop playthrough performed.
+
+**Phase continuation:**
+- The Lens and home-closet changes above complete the Tideglass Lens and Boutique checklist items. Remaining tracked Phase 3 work is the expanded Supply Shop catalog and separate Supply/Upgrade shop views. Materials are currently coin-purchased; no beach salvage nodes have been added.
+- Revalidation after the Lens and closet changes: `python -m compileall -q game tests` passed; `python -m unittest discover -s tests` passed 179 tests; `git diff --check` passed with line-ending normalization warnings only.
+
+## 2026-12-10 — Codex (GPT-6) — Phase 3 completion: supply catalog and flashlight
+
+**Task:** Complete the remaining active Phase 3 Shop System requirements and finish the phase.
+
+**Files changed:**
+- `game/app.py` — Split Supply Shop and Upgrade Booth app states and transaction screens; wired supply purchases, flashlight toggle and charge drain, periodic charge saves, and flashlight HUD state.
+- `game/hud.py` — Added a six-item Supply Shop catalog, flashlight status and control hint, and used the saved dry-bag capacity.
+- `game/upgrades.py` — Added saved flashlight ownership/charge, capped battery packs, field repair kits, dry-bag capacity, and compatibility defaults for older saves.
+- `game/input_manager.py`, `game/menus.py` — Added configurable flashlight action with L as its default binding and a controls-menu label.
+- `game/day_night.py`, `game/item_art.py` — Connected the directional player light to flashlight activation and added its HUD icon.
+- `tests/test_equipment.py`, `tests/test_controls.py` — Added supply progression/persistence/repair coverage and updated controls navigation for the new action.
+- `DEVELOPMENT_PROGRESS.md` — Marked tracked Phase 3 categories complete and appended a completion entry.
+
+**Validation:** `python -m compileall -q game tests` passed; focused equipment/controls/input/night/application tests passed (58 tests); `python -m unittest discover -s tests` passed (182 tests); `git diff --check` passed with line-ending normalization warnings only.
+
+**Handoff:** All active Phase 3 checklist items are complete. The Supply Shop sells flashlight, battery packs, field repair kits, dry bags, planks, and metal scraps; the Upgrade Booth has its own screen. Flashlight charge persists in saves. No interactive desktop playthrough was performed. Beach salvage gathering is outside the tracked Phase 3 requirements. Next phase: Phase 4 World Construction.
+
+## 2026-12-10 — Codex (GPT-6) — Development tracker refresh
+
+**Task:** Bring the progress overview in line with Phase 3 completion and audit flashlight status against the implementation.
+
+**Files changed:**
+- `DEVELOPMENT_PROGRESS.md` — Marked Phase 3 complete (100%), refreshed the rough overall estimate and next focus, and updated Phase 2/6 flashlight entries to distinguish the working shop purchase, configurable toggle, battery charge, and directional cone from the remaining circular halo and lighting refinements.
+
+**Validation:** `git diff --check` passed. This documentation-only update did not run the test suite.
+
+**Handoff:** Phase 4 World Construction remains pending. The flashlight still needs the circular halo removed and warm amber lighting added; do not treat the detailed Phase 6 beam requirements as complete.
+
+## 2026-12-10 — Codex (GPT-6) — Phase 4 tide pools
+
+**Task:** Start Phase 4 with tide-dependent pools as a world landmark.
+
+**Files changed:**
+- `game/world.py` — Added three hand-placed shoreline rock pools and a 12.42-hour periodic tide model. Pool water size/color follows tide level; low tide reveals small crab and shell details.
+- `game/app.py` — Synchronizes pool tide state to the in-game clock during play and from the saved starting hour.
+- `tests/test_locations.py` — Covers high/low extrema, flood/ebb directions, pool placement count, and invalid clock values.
+- `DEVELOPMENT_PROGRESS.md` — Started Phase 4, marked the tide-pool landmark implemented, and recorded validation/follow-up.
+
+**Validation:** `python -m compileall -q game tests` passed; `python -m unittest tests.test_locations tests.test_application_smoke` passed (17 tests); `python -m unittest discover -s tests` passed (184 tests); `git diff --check` passed with a line-ending normalization warning for an existing modified test file.
+
+**Known limitations / next work:** Tide-pool creatures are visual only. Boat Cove and the staged Wayward restoration, the remaining island locations, and broader terrain composition remain. Next: implement the Wayward restoration feature.
+
+## 2026-12-10 — Codex (GPT-6) — Phase 2 flashlight refinement and tracker audit
+
+**Task:** Complete the flashlight's core directional lighting and correct Phase 2 tracker entries against the current checkout.
+
+**Files changed:**
+- `game/day_night.py` — Removed the circular halo from player lighting; retained a cached facing cone and added warm amber falloff within it.
+- `tests/test_night.py` — Added a regression test for the illuminated cone, amber light, and unlit surrounding area.
+- `DEVELOPMENT_PROGRESS.md` — Marked the core flashlight feature complete, listed Phase 6 beam refinements, and corrected stale Phase 2 claims: the hotbar, core survival module, and torch system are not present; general crafting remains partial.
+
+**Validation:** `python -m compileall -q game tests` passed; `python -m unittest tests.test_night tests.test_application_smoke` passed (23 tests); `python -m unittest discover -s tests` passed (185 tests); `git diff --check` passed with a line-ending normalization warning for an existing modified test file.
+
+**Known issues / follow-up:** The flashlight currently faces four cardinal directions; smooth rotation, adjustable beam dimensions, and obstacle occlusion remain. Phase 2 still needs its core survival progression and six-slot inventory/hotbar foundations. The focused tracker refresh corrects the prior ~70% estimate to roughly 40% based on the absent systems and remaining requirements.
+
+## 2026-12-10 — Codex (GPT-6) — Phase 2 cottage wake-up opening
+
+**Task:** Complete the New Game wake-up sequence and start the player at the bedside without equipment.
+
+**Files changed:**
+- `game/narrative.py` — Added five opening pages: waking without tools/supplies, the washed-up note, lighthouse objective, nighttime warning, and the field-kit direction.
+- `game/house.py` — Added an optional interior spawn position and a collision-safe bedside spawn for New Game; ordinary Continue/house entry remains at its existing spawn.
+- `game/app.py` — Uses the bedside spawn and opening dialogue after a confirmed New Game reset.
+- `tests/test_house.py`, `tests/test_new_game.py`, `tests/test_narrative.py` — Verify bedside proximity/safety, starter-kit collection after walking from the new spawn, and opening text.
+- `DEVELOPMENT_PROGRESS.md` — Marked Game Opening complete and updated Phase 2 progress.
+
+**Validation:** `python -m compileall -q game tests` passed; `python -m unittest tests.test_house tests.test_new_game tests.test_narrative tests.test_application_smoke` passed (36 tests); `python -m unittest discover -s tests` passed (187 tests); `git diff --check` passed with a line-ending normalization warning for an existing modified test file.
+
+**Known limitation / next work:** Opening is typed dialogue over the cottage scene and has no dedicated wake-up animation. The Phase 2 core survival system, water systems, torch, and hotbar remain incomplete.
+
+## 2026-12-10 — Codex (GPT-6) — Phase 2 health and energy foundation
+
+**Task:** Implement the saved health/energy foundation and connect it to the HUD, digging, bonfire rest, and sleep.
+
+**Files changed:**
+- `game/core_progression.py` — Added bounded health/energy state, validation, atomic persistence, reset, and sleep recovery.
+- `game/app.py` — Integrates New Game reset, full sleep recovery, energy cost per successful excavation, exhaustion feedback, nearby bonfire recovery, and save points.
+- `game/hud.py` — Added compact health and energy bars.
+- `tests/test_core_progression.py` — Covers defaults, bounded updates, persistence, recovery/reset, and invalid values.
+- `tests/test_survival.py` — Covers survival HUD rendering.
+- `tests/test_new_game.py`, `tests/test_house.py`, `tests/test_controls.py`, `tests/test_application_smoke.py` — Isolate the new save file; verify New Game resets stats and sleep restores damaged/depleted stats.
+- `DEVELOPMENT_PROGRESS.md` — Marked Core Progression in progress and updated Phase 2 estimates/follow-up.
+
+**Validation:** `python -m compileall -q game tests` passed; focused core/sleep/new-game/survival tests passed (20 tests); `python -m unittest discover -s tests` passed (190 tests); `git diff --check` passed with a line-ending normalization warning for an existing modified test file.
+
+**Known limitations / next work:** There is no water/hydration inventory or gameplay hazard applying health damage yet. Digging consumes five energy; sleeping restores all stats, while nearby bonfires gradually restore them. Continue with water collection/consumption, then connect damage to hazards.
+
+## 2026-12-10 — Codex (GPT-6) — Android compatibility audit
+
+**Task:** Assess the existing Beachcomber project for an Android port before implementation.
+
+**Files changed:**
+- `AI_CONTEXT.md` — Appended this audit handoff; no game source or build configuration was changed.
+
+**Findings:**
+- The app has one runtime dependency, `pygame-ce>=2.5.8,<3`; no separate Python packages are listed.
+- Existing mobile controls cover a virtual joystick, Dig, and Interact during gameplay, with saved size/opacity/layout settings and a desktop preview mode. Inventory and Menu touch buttons are not implemented, and most menus/dialogue/shop interactions remain mouse-only.
+- Rendering starts at fixed 1280×720 landscape dimensions. Device-size adaptation, Android lifecycle pause/resume, Android persistent storage, and Android packaging configuration are absent.
+- Saves/preferences default to `<project>/data/*.json`, which is not a writable Android APK location. Assets resolve relative to `__file__`, which needs packaging verification. Audio is optional and synthesized when external WAV assets are absent; Android mixer/audio behavior is unverified.
+- Rendering is mostly Pygame software drawing with cached asset loading and some lighting surfaces. No Android performance measurements exist.
+- Buildozer/python-for-android is the best first packaging route because it packages SDL applications without replacing the game engine, but the current pygame-ce dependency is a material build risk: the p4a pygame-ce recipe pull request remains open, and pygame-ce's current Meson build configuration reports Android as unsupported. A recipe/fork/toolchain proof-of-concept is required before investing in broad port changes.
+
+**Validation:** Read-only source/configuration inspection and documentation/repository web research. No tests were run because this was an audit-only task.
+
+**Unresolved / recommended next work:** Prove an arm64 APK can compile and launch using the chosen pygame-ce/p4a recipe. Then incrementally add Android app-private save paths with careful desktop-save migration policy, focus/pause handling, full touch UI actions, responsive landscape scaling, and device profiling. Do not claim mobile support until tested on an actual Android device.
+
+### 2026-12-10 - Codex (GPT-6)
+
+**Task:** Refresh the development tracker and publish the pending Phase 2 and Phase 4 work.
+
+**Files changed:**
+- `DEVELOPMENT_PROGRESS.md` - Updated the immediate priorities to reflect the remaining Phase 2 survival and inventory work, revised Phase 4 location priorities, and refreshed the next milestone date and scope. The file also contains the current Phase 2 and Phase 4 completion notes and validation history from the implementation work.
+- `AI_CONTEXT.md` - Appended this handoff without replacing prior history.
+- Pending source and test changes are documented in the preceding Phase 2 and Phase 3 entries; no additional implementation was made in this tracker refresh.
+
+**Validation:**
+- `git diff --check` - passed after removing trailing whitespace from the refreshed date line.
+- No tests were run for this documentation and publishing task. Existing feature test results are recorded above.
+
+**Known state / follow-up:**
+- Phase 2 remains incomplete: water/hydration, six-slot hotbar, torch, and broader survival rules remain.
+- Phase 3 is complete. Phase 4 is in progress; island expansion and Wayward restoration remain.
