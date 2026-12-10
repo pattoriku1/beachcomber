@@ -224,7 +224,10 @@ class MobileControls:
             Action.DIG: centers["dig"],
             Action.INTERACT: centers["interact"],
         }
-        self.thumb_position = self.joystick_center.copy()
+        self.thumb_position = pygame.Vector2(
+            self.joystick_center.x,
+            self.joystick_center.y,
+        )
         self.reset()
 
     def get_settings(self):

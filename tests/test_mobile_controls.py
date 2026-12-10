@@ -63,6 +63,21 @@ class MobileControlsTests(unittest.TestCase):
         manager.set_touch_handler(controls.process_event, controls.reset)
         return manager, controls
 
+    def test_configure_copies_joystick_center_for_thumb(self):
+        controls = MobileControls(
+            (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+        )
+        original_center = pygame.Vector2(
+            controls.joystick_center.x,
+            controls.joystick_center.y,
+        )
+
+        self.assertEqual(controls.thumb_position, original_center)
+        self.assertIsNot(controls.thumb_position, controls.joystick_center)
+
+        controls.thumb_position.x += 1
+        self.assertEqual(controls.joystick_center, original_center)
+
     def process_mouse_event(self, controls, manager, event):
         consumed, touch_event = controls.process_mouse_event(event)
         if touch_event is not None:
