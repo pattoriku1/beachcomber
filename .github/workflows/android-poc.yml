@@ -1,0 +1,135 @@
+name: Android Pygame POC
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "android-poc/**"
+      - ".github/workflows/android-poc.yml"
+  pull_request:
+    paths:
+      - "android-poc/**"
+      - ".github/workflows/android-poc.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-poc:
+    name: Build arm64 Android APK
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android-poc
+    env:
+      PYTHONFORANDROID_PREREQUISITES_INSTALL_INTERACTIVE: "0"
+      APP_ANDROID_ACCEPT_SDK_LICENSE: "True"
+      APP_ANDROID_SKIP_UPDATE: "True"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf \
+            automake \
+            autopoint \
+            build-essential \
+            cmake \
+            gettext \
+            git \
+            libffi-dev \
+            libltdl-dev \
+            libncurses5-dev \
+            libncursesw5-dev \
+            libssl-dev \
+            libtinfo6 \
+            libtool \
+            pkg-config \
+            python3-dev \
+            python3-pip \
+            python3-virtualenv \
+            unzip \
+            zip \
+            zlib1g-dev
+
+      - name: Cache Buildozer, Android SDK/NDK, Gradle, and P4A state
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            android-poc/.buildozer
+          key: android-poc-${{ runner.os }}-${{ runner.arch }}-buildozer-1.6.0-cmdline-15859902-p4a-58d21141f17c889bf8585f5665921d72028f8831-${{ hashFiles('android-poc/buildozer.spec') }}
+          restore-keys: |
+            android-poc-${{ runner.os }}-${{ runner.arch }}-buildozer-1.6.0-cmdline-15859902-p4a-58d21141f17c889bf8585f5665921d72028f8831-
+
+      - name: Configure dedicated Android SDK root
+        run: |
+          sdk_root="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$sdk_root"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "APP_ANDROID_SDK_PATH=$sdk_root" >> "$GITHUB_ENV"
+
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: "15859902"
+          accept-android-sdk-licenses: true
+          packages: platform-tools
+
+      - name: Install stable Android SDK packages
+        run: |
+          sdk_root="$ANDROID_SDK_ROOT"
+          test "$sdk_root" = "$APP_ANDROID_SDK_PATH"
+          rm -rf "$sdk_root/build-tools"
+          sdkmanager --sdk_root="$sdk_root" --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+          test -x "$sdk_root/cmdline-tools/22.0/bin/avdmanager"
+          rm -rf "$sdk_root/cmdline-tools/latest"
+          ln -s "$sdk_root/cmdline-tools/22.0" \
+            "$sdk_root/cmdline-tools/latest"
+          test -x "$sdk_root/cmdline-tools/latest/bin/avdmanager"
+          test "$(readlink -f "$sdk_root/cmdline-tools/latest")" = \
+            "$(readlink -f "$sdk_root/cmdline-tools/22.0")"
+          mkdir -p "$sdk_root/tools/bin"
+          ln -sfn "$sdk_root/cmdline-tools/22.0/bin/sdkmanager" \
+            "$sdk_root/tools/bin/sdkmanager"
+          test -x "$sdk_root/tools/bin/sdkmanager"
+          test "$(readlink -f "$sdk_root/tools/bin/sdkmanager")" = \
+            "$(readlink -f "$sdk_root/cmdline-tools/22.0/bin/sdkmanager")"
+
+      - name: Install Buildozer
+        run: |
+          python -m pip install --user --upgrade pip "buildozer==1.6.0"
+          echo "$(python -m site --user-base)/bin" >> "$GITHUB_PATH"
+
+      - name: Set up python-for-android
+        run: buildozer android p4a -- --help
+
+      - name: Build debug APK
+        run: buildozer -v android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: beachcomber-android-poc-arm64-debug
+          path: android-poc/bin/*.apk
+          if-no-files-found: error
+          retention-days: 14
