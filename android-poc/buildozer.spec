@@ -1,10 +1,14 @@
 [app]
 
-title = Beachcomber Android POC
-package.name = beachcomberpoc
+title = Beachcomber
+package.name = beachcomber
 package.domain = org.beachcomber
-source.dir = .
-source.include_exts = py
+# The Android workflow runs Buildozer from android-poc/, so .. is the repo root.
+source.dir = ..
+source.include_exts = py,png
+source.exclude_exts = pyc,pyo,tmp,temp,log,bak,swp,swo,orig,rej
+source.exclude_dirs = .git,.github,.venv,venv,env,__pycache__,tests,tools,data,android-poc,Microsoft,.buildozer,.gradle,.pytest_cache,.mypy_cache,build,dist,bin,node_modules,assets/source_sheets
+source.exclude_patterns = *.pyc,*.pyo,*.tmp,*.temp,*.log,*.bak,*.swp,*.swo,*.orig,*.rej
 version = 0.1.0
 requirements = python3==3.10.22,hostpython3==3.10.22,pygame
 orientation = landscape
